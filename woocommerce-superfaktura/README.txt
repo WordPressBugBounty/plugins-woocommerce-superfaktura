@@ -4,7 +4,7 @@ Tags: superfaktura, invoice, faktura, proforma, woocommerce
 Requires at least: 4.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.64.2
+Stable tag: 1.64.3
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -107,6 +107,10 @@ Check the API e-mail, API key and Company ID in *Authorization* and use *Test AP
 You can read more about SuperFaktura API integration at [superfaktura.sk/api](https://www.superfaktura.sk/api/).
 
 == Changelog ==
+
+= 1.64.3 (2026-12-02) =
+* Oprava: Nastavenie Zopakovať neúspešné API volania na vytvorenie dokumentu pripojí k objednávke len doklad s jej číslom objednávky, typom dokladu a číselníkom. Ak medzitým vznikol doklad s týmto číslom objednávky v inom číselníku, plugin druhý doklad nevytvorí a upozorní na to v poznámke objednávky.
+* Oprava: Nastavenie Zabrániť duplicite dokumentov neblokuje doklady iného e-shopu na tom istom serveri.
 
 = 1.64.2 (2026-11-26) =
 * Zmena: Plugin je overený s WordPress 7.2.

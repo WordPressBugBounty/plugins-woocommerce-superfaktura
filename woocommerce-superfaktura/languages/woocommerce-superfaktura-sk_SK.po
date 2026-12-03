@@ -3260,3 +3260,9 @@ msgstr "Po vytvorení faktúry"
 #, php-format
 msgid "At order status %s"
 msgstr "Pri stave objednávky %s"
+
+#. Translators: %s Document number.
+#: includes/class-wc-superfaktura.php
+#, php-format
+msgid "SuperFaktura has document %s with this order number in a different sequence than the plugin sent. The plugin did not create a new document, so that it is not created twice. Check which order the document belongs to. If it does not belong to this one, create the document manually."
+msgstr "V SuperFaktúre je doklad %s s číslom tejto objednávky v inom číselníku, než aký poslal plugin. Plugin nový doklad nevytvoril, aby nevznikol dvakrát. Skontrolujte, ku ktorej objednávke doklad patrí. Ak k tejto nepatrí, vytvorte doklad ručne."

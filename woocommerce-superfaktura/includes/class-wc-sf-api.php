@@ -741,6 +741,16 @@ class WC_SF_Api {
     }
 
     /**
+     * Get the invoice data set for the next request.
+     *
+     * @return array
+     */
+    public function getInvoiceData()
+    {
+        return isset($this->data['Invoice']) && is_array($this->data['Invoice']) ? $this->data['Invoice'] : array();
+    }
+
+    /**
      * Set expense data
      *
      * @param string $key

@@ -1,5 +1,9 @@
 === SuperFaktura WooCommerce – Changelog ===
 
+= 1.64.3 (2026-12-02) =
+* Oprava: Nastavenie Zopakovať neúspešné API volania na vytvorenie dokumentu pripojí k objednávke len doklad s jej číslom objednávky, typom dokladu a číselníkom. Ak medzitým vznikol doklad s týmto číslom objednávky v inom číselníku, plugin druhý doklad nevytvorí a upozorní na to v poznámke objednávky.
+* Oprava: Nastavenie Zabrániť duplicite dokumentov neblokuje doklady iného e-shopu na tom istom serveri.
+
 = 1.64.2 (2026-11-26) =
 * Zmena: Plugin je overený s WordPress 7.2.
 

@@ -29,7 +29,7 @@ class WC_SuperFaktura {
 	 *
 	 * @var string
 	 */
-	public $version = '1.64.2';
+	public $version = '1.64.3';
 
 	/**
 	 * Database version.
@@ -936,8 +936,13 @@ class WC_SuperFaktura {
 
 	/**
 	 * Schedule next attempt to create the document.
+	 *
+	 * @param WC_Order $order Order.
+	 * @param string   $type  Document type.
+	 * @param array    $match Order number, type and sequence ID the failed request sent. The retry attaches only
+	 *                        a document SuperFaktura created with these values.
 	 */
-	public function retry_generate_invoice_schedule( $order, $type ) {
+	public function retry_generate_invoice_schedule( $order, $type, $match = array() ) {
 
 		$attempt = $order->get_meta( 'wc_sf_' . $type . '_create_retry_attempts', true );
 		if ( ! $attempt ) {
@@ -979,9 +984,21 @@ class WC_SuperFaktura {
 					break;
 			}
 
+			if ( ! empty( $match['order_no'] ) ) {
+				$order->update_meta_data( 'wc_sf_' . $type . '_retry_match', $match );
+			} else {
+				$order->delete_meta_data( 'wc_sf_' . $type . '_retry_match' );
+			}
+			$order->save_meta_data();
+
 			as_schedule_single_action( time() + ( 60 * $mins_to_next_attempt ), 'sf_retry_generate_invoice', array( 'order_id' => $order->get_id(), 'type' => $type, 'attempt' => $attempt), 'woocommerce-superfaktura' );
 		}
 		else {
+			// A later automatic attempt for the same document starts counting again.
+			$order->delete_meta_data( 'wc_sf_' . $type . '_create_retry_attempts' );
+			$order->delete_meta_data( 'wc_sf_' . $type . '_retry_match' );
+			$order->save_meta_data();
+
 			switch ( $type ) {
 				case 'proforma':
 					$this->save_admin_notice( sprintf( __( 'API call to create proforma invoice for <a href="%s">order #%d</a> failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $order->get_edit_order_url(), $order->get_id(), $attempt ), 'error' );
@@ -1019,25 +1036,42 @@ class WC_SuperFaktura {
 		// Check if the document has not been created in the meantime.
 		$sf_id = $order->get_meta( 'wc_sf_internal_' . $type . '_id', true );
 		if ( ! empty( $sf_id ) ) {
+			$order->delete_meta_data( 'wc_sf_' . $type . '_retry_match' );
+			$order->save_meta_data();
 			return false;
 		}
 
 		// Check if the document was created in SF but we didn't get a response due to timeout and therefore the order metadata is empty.
-		$invoices = $this->sf_api()->invoices( array( 'order_no' => $order_id, 'type' => $type ) );
-		if ( ! empty( $invoices ) && $invoices->itemCount > 0 ) {
+		$api      = $this->sf_api( $this->invoice_generator->get_order_api_credentials( $order ) );
+		$document = $this->find_created_document( $order, $type, $api );
+		$order->delete_meta_data( 'wc_sf_' . $type . '_retry_match' );
+
+		if ( false === $document ) {
+			// No retry follows, so a later automatic attempt starts counting again.
+			$order->delete_meta_data( 'wc_sf_' . $type . '_create_retry_attempts' );
+			$order->save();
+
+			// Translators: %s Document number.
+			$note = sprintf( __( 'SuperFaktura has document %s with this order number in a different sequence than the plugin sent. The plugin did not create a new document, so that it is not created twice. Check which order the document belongs to. If it does not belong to this one, create the document manually.', 'woocommerce-superfaktura' ), $this->found_document_number );
+			$order->add_order_note( $note );
+			// Translators: %s Order number.
+			$this->save_admin_notice( '<a href="' . esc_url( $order->get_edit_order_url() ) . '">' . esc_html( sprintf( __( 'Order #%s', 'woocommerce-superfaktura' ), $order->get_order_number() ) ) . '</a>: ' . esc_html( $note ), 'error' );
+
+			return false;
+		}
+
+		if ( $document ) {
 
 			// Save document ID.
-			$internal_id = $invoices->items[0]->Invoice->id;
+			$internal_id = $document->id;
 			$order->update_meta_data( 'wc_sf_internal_' . $type . '_id', $internal_id );
 
 			// Save formatted invoice number.
-			$invoice_number = $invoices->items[0]->Invoice->invoice_no_formatted;
-			$order->update_meta_data( 'wc_sf_' . $type . '_invoice_number', $invoice_number );
+			$order->update_meta_data( 'wc_sf_' . $type . '_invoice_number', $document->invoice_no_formatted );
 
 			// Save pdf url.
 			$language = $this->get_language( $order->get_id(), get_option( 'woocommerce_sf_invoice_language' ), true );
-			$token    = $invoices->items[0]->Invoice->token;
-			$pdf      = ( ( 'yes' === get_option( 'woocommerce_sf_sandbox', 'no' ) ) ? $this->sf_api()::SANDBOX_URL : $this->sf_api()::SFAPI_URL ) . '/' . $language . '/invoices/pdf/' . $internal_id . '/token:' . $token;
+			$pdf      = ( ( 'yes' === get_option( 'woocommerce_sf_sandbox', 'no' ) ) ? $api::SANDBOX_URL : $api::SFAPI_URL ) . '/' . $language . '/invoices/pdf/' . $internal_id . '/token:' . $document->token;
 			$order->update_meta_data( 'wc_sf_invoice_' . $type, $pdf );
 
 			$order->save();
@@ -1050,10 +1084,133 @@ class WC_SuperFaktura {
 			return true;
 		}
 
+		$order->save();
+
 		// Try to generate the document again.
 		$this->invoice_generator->generate_invoice( $order, $type );
 
 		return true;
+	}
+
+
+
+	/**
+	 * Number of the document find_created_document() found in a different sequence.
+	 *
+	 * @var string
+	 */
+	private $found_document_number = '';
+
+	/**
+	 * Find the document SuperFaktura created for the order, although the response to the request did not arrive.
+	 *
+	 * Only a document with the order number, type and sequence of the failed request counts. Another e-shop that
+	 * invoices into the same SuperFaktura company numbers its documents by its own sequence, so its document with the
+	 * same order number is not attached.
+	 *
+	 * SuperFaktura numbers a document by its default sequence when the sequence sent does not exist. A document with
+	 * the order number in another sequence, changed after the failed request, may therefore be the one the request
+	 * created, or one of another e-shop. Neither attaching nor creating is safe then.
+	 *
+	 * @param WC_Order  $order Order.
+	 * @param string    $type  Document type.
+	 * @param WC_SF_Api $api   API client for the order.
+	 * @return object|null|false Invoice data of the document; null if there is none; false if there is one in another
+	 *                           sequence, its number is in $this->found_document_number.
+	 */
+	private function find_created_document( $order, $type, $api ) {
+		$match = $order->get_meta( 'wc_sf_' . $type . '_retry_match', true );
+		if ( ! is_array( $match ) || empty( $match['order_no'] ) ) {
+			// The retry was scheduled by a version that did not keep the values of the request.
+			$match = array( 'order_no' => (string) $order->get_order_number() );
+		}
+
+		$order_no = (string) $match['order_no'];
+		$type     = empty( $match['type'] ) ? $type : (string) $match['type'];
+		$sequence = empty( $match['sequence_id'] ) ? 0 : (int) $match['sequence_id'];
+		// Ten minutes cover a difference between the clocks of the e-shop and SuperFaktura.
+		$since = empty( $match['sent_at'] ) ? 0 : (int) $match['sent_at'] - 10 * MINUTE_IN_SECONDS;
+
+		foreach ( $this->list_documents( $api, $order_no, $type, $sequence ) as $document ) {
+			if ( $sequence && (int) ( $document->sequence_id ?? 0 ) !== $sequence ) {
+				continue;
+			}
+
+			// An older document with the same order number, such as the credit note of a refund, is not the one.
+			$modified = $this->sf_timestamp( $document->modified ?? '' );
+			if ( $since && $modified && $modified < $since ) {
+				continue;
+			}
+
+			return $document;
+		}
+
+		if ( $sequence && $since ) {
+			foreach ( $this->list_documents( $api, $order_no, $type, 0 ) as $document ) {
+				if ( $this->sf_timestamp( $document->modified ?? '' ) >= $since ) {
+					$this->found_document_number = (string) ( $document->invoice_no_formatted ?? '' );
+					return false;
+				}
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * List the documents with exactly this order number and type.
+	 *
+	 * @param WC_SF_Api $api      API client.
+	 * @param string    $order_no Order number.
+	 * @param string    $type     Document type.
+	 * @param int       $sequence Sequence ID, 0 for any.
+	 * @return array Invoice data of the documents.
+	 */
+	private function list_documents( $api, $order_no, $type, $sequence ) {
+		$params = array( 'type' => $type );
+		if ( $sequence ) {
+			$params['sequence_id'] = $sequence;
+		}
+
+		if ( false === strpos( $order_no, '/' ) ) {
+			$params['order_no'] = rawurlencode( $order_no );
+		} else {
+			// The API cannot filter by a value with a slash, so look among the newest documents.
+			$params += array( 'per_page' => 100, 'sort' => 'id', 'direction' => 'DESC' );
+		}
+
+		$invoices = $api->invoices( $params );
+		if ( empty( $invoices->items ) || ! is_array( $invoices->items ) ) {
+			return array();
+		}
+
+		$documents = array();
+		foreach ( $invoices->items as $item ) {
+			$document = $item->Invoice ?? null;
+			if ( $document && (string) ( $document->order_no ?? '' ) === $order_no && (string) ( $document->type ?? '' ) === $type ) {
+				$documents[] = $document;
+			}
+		}
+
+		return $documents;
+	}
+
+	/**
+	 * Convert a time from SuperFaktura, given in the time zone of Slovakia, Czechia and Austria, to a timestamp.
+	 *
+	 * @param string $value Time such as 2026-12-02 07:37:18.
+	 * @return int Timestamp, 0 if the time is missing.
+	 */
+	private function sf_timestamp( $value ) {
+		if ( ! is_string( $value ) || '' === $value ) {
+			return 0;
+		}
+
+		try {
+			return ( new DateTime( $value, new DateTimeZone( 'Europe/Bratislava' ) ) )->getTimestamp();
+		} catch ( Exception $e ) {
+			return 0;
+		}
 	}
 
 

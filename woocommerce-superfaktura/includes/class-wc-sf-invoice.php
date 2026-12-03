@@ -240,7 +240,9 @@ class WC_SF_Invoice {
 			}
 
 			if ( 'yes' === get_option( 'woocommerce_sf_prevent_concurrency', 'no' ) ) {
-				$lock_file = get_temp_dir() . sprintf( 'lock_%s_%s_%s', $order->get_id(), $type . ( $refund ? '_' . $refund->get_id() : '' ), date( 'YmdHi' ) );
+				// The site part keeps e-shops on one server, whose order IDs overlap, from blocking each other. It does not
+				// use home_url(), which multilingual plugins change per request.
+				$lock_file = get_temp_dir() . sprintf( 'lock_%s_%s_%s_%s', substr( md5( ABSPATH . get_current_blog_id() ), 0, 8 ), $order->get_id(), $type . ( $refund ? '_' . $refund->get_id() : '' ), date( 'YmdHi' ) );
 				$fp = fopen( $lock_file, 'x' );
 				if ( ! $fp ) {
 					throw new Exception( __( 'Request failed because of concurrency check.', 'woocommerce-superfaktura' ) );
@@ -1421,7 +1423,18 @@ class WC_SF_Invoice {
 				'yes' === get_option( 'woocommerce_sf_retry_failed_api_calls', 'no' ) && // only if "Retry failed API calls" is enabled in plugin settings
 				isset( $error['code'] ) && 'http_request_failed' == $error['code']       // only if the API call failed with "http_request_failed"
 			) {
-				$this->wc_sf->retry_generate_invoice_schedule( $order, $type );
+				// The retry looks for a document SuperFaktura may have created anyway, by the values this request sent.
+				$sent = $api->getInvoiceData();
+				$this->wc_sf->retry_generate_invoice_schedule(
+					$order,
+					$type,
+					array(
+						'order_no'    => (string) ( $sent['order_no'] ?? '' ),
+						'type'        => (string) ( $sent['type'] ?? $type ),
+						'sequence_id' => empty( $sent['sequence_id'] ) ? '' : (string) $sent['sequence_id'],
+						'sent_at'     => time(),
+					)
+				);
 			}
 
 		} elseif ( isset( $response->error ) && $response->error ) {
