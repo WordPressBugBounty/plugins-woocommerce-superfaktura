@@ -1240,7 +1240,7 @@ msgstr ""
 #: includes/class-wc-superfaktura.php:708
 #, php-format
 msgid ""
-"API call to create proforma invoice for <a href=\"%s\">order #%d</a> failed "
+"API call to create proforma invoice for <a href=\"%s\">order #%s</a> failed "
 "%d times. Try creating it manually."
 msgstr ""
 
@@ -1254,7 +1254,7 @@ msgstr ""
 #: includes/class-wc-superfaktura.php:713
 #, php-format
 msgid ""
-"API call to create invoice for <a href=\"%s\">order #%d</a> failed %d times. "
+"API call to create invoice for <a href=\"%s\">order #%s</a> failed %d times. "
 "Try creating it manually."
 msgstr ""
 
@@ -1266,7 +1266,7 @@ msgstr ""
 #: includes/class-wc-superfaktura.php:718
 #, php-format
 msgid ""
-"API call to create credit note for <a href=\"%s\">order #%d</a> failed %d "
+"API call to create credit note for <a href=\"%s\">order #%s</a> failed %d "
 "times. Try creating it manually."
 msgstr ""
 
@@ -1279,7 +1279,7 @@ msgstr ""
 #: includes/class-wc-superfaktura.php:723
 #, php-format
 msgid ""
-"API call to create document for <a href=\"%s\">order #%d</a> failed %d "
+"API call to create document for <a href=\"%s\">order #%s</a> failed %d "
 "times. Try creating it manually."
 msgstr ""
 
@@ -3141,4 +3141,38 @@ msgstr ""
 #: includes/class-wc-superfaktura.php
 #, php-format
 msgid "SuperFaktura has document %s with this order number in a different sequence than the plugin sent. The plugin did not create a new document, so that it is not created twice. Check which order the document belongs to. If it does not belong to this one, create the document manually."
+msgstr ""
+
+#. Translators: %1$s Error of the search, %2$d Minutes.
+#: includes/class-wc-superfaktura.php
+#, php-format
+msgid "The plugin could not check in SuperFaktura whether the failed API call created the document (%1$s). The plugin did not create the document again, so that it is not created twice. It will check again in %2$d minutes."
+msgstr ""
+
+#. Translators: %s Error of the search.
+#: includes/class-wc-superfaktura.php
+#, php-format
+msgid "The plugin could not check in SuperFaktura whether the failed API call created the document (%s). The plugin did not create the document, so that it is not created twice. Check SuperFaktura. If the document is missing, create it manually."
+msgstr ""
+
+#: includes/class-wc-sf-invoice.php
+msgid "The previous attempt to create the document failed. A retry is scheduled. It first checks in SuperFaktura whether the document was created and creates it only if it was not. Wait for the retry."
+msgstr ""
+
+#: includes/class-wc-sf-invoice.php
+msgid "The document was not created or changed, because the plugin could not check its current state in SuperFaktura. Try again later."
+msgstr ""
+
+#. Translators: %s Order status.
+#: includes/class-wc-superfaktura.php
+#, php-format
+msgid "The plugin did not create the document again, because the order is now %s. If the order needs the document, create it manually."
+msgstr ""
+
+#: includes/class-wc-superfaktura.php
+msgid "The plugin could not check in SuperFaktura whether the payment of the document was received. Check the payment in SuperFaktura. If the document is paid, mark the order as paid."
+msgstr ""
+
+#: includes/class-wc-superfaktura.php
+msgid "The connection to SuperFaktura failed while checking the payment. The plugin checks the payment again in 5, 30 and 60 minutes. If the last check fails too, it adds a note to the order."
 msgstr ""

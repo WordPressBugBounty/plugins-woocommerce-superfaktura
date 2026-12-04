@@ -29,7 +29,7 @@ class WC_SuperFaktura {
 	 *
 	 * @var string
 	 */
-	public $version = '1.64.3';
+	public $version = '1.64.5';
 
 	/**
 	 * Database version.
@@ -466,6 +466,7 @@ class WC_SuperFaktura {
 		add_action( 'wp_loaded', array( $this, 'set_order_as_paid' ) );
 		add_action( 'sf_fetch_related_invoice', array( $this, 'fetch_related_invoice'), 10, 1 );
 		add_action( 'sf_retry_generate_invoice', array( $this, 'retry_generate_invoice'), 10, 3 );
+		add_action( 'sf_recheck_paid_invoice', array( $this, 'recheck_paid_invoice' ), 10, 2 );
 		add_action( 'wp_ajax_wc_sf_generate_secret_key', array( $this, 'generate_secret_key' ) );
 		add_action( 'update_option_woocommerce_sf_sync_secret_key', array( $this, 'remember_previous_secret_key' ), 10, 2 );
 
@@ -627,22 +628,99 @@ class WC_SuperFaktura {
 		}
 		set_transient( $throttle, 1, MINUTE_IN_SECONDS );
 
-		$order    = $orders[0];
-		$api      = $this->sf_api();
-		$response = $api->getInvoiceDetails( $invoice_id );
+		$this->pair_paid_invoice( $orders[0], $invoice_id, 0 );
+
+		exit();
+	}
+
+
+
+	/**
+	 * Check a payment again, after checking it in SuperFaktura failed.
+	 *
+	 * @param string $invoice_id SuperFaktura document ID from the payment notification.
+	 * @param int    $attempt    Number of this check.
+	 */
+	public function recheck_paid_invoice( $invoice_id, $attempt ) {
+		$orders = $this->get_orders_by_meta( array( 'wc_sf_internal_regular_id', 'wc_sf_internal_proforma_id', 'wc_sf_internal_cancel_id' ), $invoice_id );
+		if ( count( $orders ) !== 1 ) {
+			return;
+		}
+
+		// The order may have been paid in the meantime, for example by another payment notification.
+		if ( ! in_array( $orders[0]->get_status(), $this->get_sync_order_statuses(), true ) ) {
+			return;
+		}
+
+		$this->pair_paid_invoice( $orders[0], $invoice_id, (int) $attempt );
+	}
+
+
+
+	/**
+	 * Mark the order as paid when its document is paid in SuperFaktura.
+	 *
+	 * If checking the document in SuperFaktura fails, the check is repeated in 5, 30 and 60 minutes, so a failed
+	 * connection does not leave a paid order unpaid.
+	 *
+	 * @param WC_Order $order      Order with the document.
+	 * @param string   $invoice_id SuperFaktura document ID.
+	 * @param int      $attempt    Number of the repeated check, 0 for the payment notification.
+	 */
+	private function pair_paid_invoice( $order, $invoice_id, $attempt ) {
+		$throttle     = 'wc_sf_callback_' . md5( $invoice_id );
+		$order_status = $order->get_status();
+		$api          = $this->sf_api( $this->invoice_generator->get_order_api_credentials( $order ) );
+		$response     = $api->getInvoiceDetails( $invoice_id );
+		$error        = $api->getLastError();
+
+		// The check failed: whether the document is paid is not known.
+		if ( empty( $response ) && ! empty( $error ) && 404 !== (int) ( $error['status'] ?? 0 ) ) {
+			$minutes = array( 5, 30, 60 );
+			$next    = $minutes[ $attempt ] ?? 0;
+
+			$this->wc_sf_log(
+				array(
+					'order_id'         => $order->get_id(),
+					'request_type'     => 'callback_paid',
+					'response_status'  => 909,
+					'response_message' => sprintf( 'Invoice ID %s could not be checked (%s: %s).', $invoice_id, $error['status'] ?? '', $error['message'] ?? '' ) . ( $next ? sprintf( ' Next check in %d minutes.', $next ) : '' ),
+				)
+			);
+			delete_transient( $throttle );
+
+			// A repeated payment notification does not start a second chain of checks. The check that runs now is
+			// in progress, and Action Scheduler counts it as scheduled, so it is left out: it must schedule the next one.
+			$scheduled = false;
+			foreach ( array( 1, 2, 3 ) as $pending_attempt ) {
+				if ( $pending_attempt === $attempt ) {
+					continue;
+				}
+				$scheduled = $scheduled || as_has_scheduled_action( 'sf_recheck_paid_invoice', array( 'invoice_id' => (string) $invoice_id, 'attempt' => $pending_attempt ), 'woocommerce-superfaktura' );
+			}
+
+			if ( $next && ! $scheduled ) {
+				as_schedule_single_action( time() + $next * MINUTE_IN_SECONDS, 'sf_recheck_paid_invoice', array( 'invoice_id' => (string) $invoice_id, 'attempt' => $attempt + 1 ), 'woocommerce-superfaktura' );
+			} elseif ( ! $next ) {
+				$order->add_order_note( __( 'The plugin could not check in SuperFaktura whether the payment of the document was received. Check the payment in SuperFaktura. If the document is paid, mark the order as paid.', 'woocommerce-superfaktura' ) );
+			}
+
+			return;
+		}
 
 		// Invoice not found.
 		if ( ! $response || ! isset( $response->{$invoice_id} ) ) {
 			$this->wc_sf_log(
 				array(
+					'order_id'         => $order->get_id(),
 					'request_type'     => 'callback_paid',
 					'response_status'  => 902,
 					'response_message' => sprintf( 'Invoice ID %d not found', $invoice_id ),
 				)
 			);
-			// SuperFaktura may notify again soon, for example after a failed connection.
+			// SuperFaktura may notify again soon.
 			delete_transient( $throttle );
-			exit();
+			return;
 		}
 
 		// Check invoice type.
@@ -656,7 +734,7 @@ class WC_SuperFaktura {
 					'response_message' => sprintf( 'Invoice ID %d type is not proforma or regular', $invoice_id ),
 				)
 			);
-			exit();
+			return;
 		}
 
 		// Check invoice status (1 = not paid, 2 = paid partially, 3 = paid).
@@ -672,7 +750,7 @@ class WC_SuperFaktura {
 			);
 			// The next payment of a partly paid invoice may come within a minute.
 			delete_transient( $throttle );
-			exit();
+			return;
 		}
 
 		// Check the latest InvoicePayment.payment type and ignore 'accreditation', which means the invoice was paid by creating a credit note.
@@ -686,7 +764,7 @@ class WC_SuperFaktura {
 					'response_message' => sprintf( 'Invoice ID %d was paid by accreditation', $invoice_id ),
 				)
 			);
-			exit();
+			return;
 		}
 
 		// WooCommerce changes the status only for orders in its own unpaid statuses. For an order in another status
@@ -731,8 +809,6 @@ class WC_SuperFaktura {
 				as_schedule_single_action( time() + 300, 'sf_fetch_related_invoice', array( 'proforma_id' => $invoice_id ), 'woocommerce-superfaktura' );
 			}
 		}
-
-		exit();
 	}
 
 
@@ -941,8 +1017,11 @@ class WC_SuperFaktura {
 	 * @param string   $type  Document type.
 	 * @param array    $match Order number, type and sequence ID the failed request sent. The retry attaches only
 	 *                        a document SuperFaktura created with these values.
+	 * @param WP_Error $search_error Set when the retry could not search SuperFaktura for the document the failed
+	 *                               request may have created. The next attempt searches again, the last one creates
+	 *                               nothing.
 	 */
-	public function retry_generate_invoice_schedule( $order, $type, $match = array() ) {
+	public function retry_generate_invoice_schedule( $order, $type, $match = array(), $search_error = null ) {
 
 		$attempt = $order->get_meta( 'wc_sf_' . $type . '_create_retry_attempts', true );
 		if ( ! $attempt ) {
@@ -966,22 +1045,27 @@ class WC_SuperFaktura {
 					break;
 			}
 
-			switch ( $type ) {
-				case 'proforma':
-					$order->add_order_note( sprintf( __( 'API call to create proforma invoice failed. We will try again in %d minutes.', 'woocommerce-superfaktura' ), $mins_to_next_attempt ) );
-					break;
+			if ( is_wp_error( $search_error ) ) {
+				// Translators: %1$s Error of the search, %2$d Minutes.
+				$order->add_order_note( sprintf( __( 'The plugin could not check in SuperFaktura whether the failed API call created the document (%1$s). The plugin did not create the document again, so that it is not created twice. It will check again in %2$d minutes.', 'woocommerce-superfaktura' ), $search_error->get_error_message(), $mins_to_next_attempt ) );
+			} else {
+				switch ( $type ) {
+					case 'proforma':
+						$order->add_order_note( sprintf( __( 'API call to create proforma invoice failed. We will try again in %d minutes.', 'woocommerce-superfaktura' ), $mins_to_next_attempt ) );
+						break;
 
-				case 'regular':
-					$order->add_order_note( sprintf( __( 'API call to create invoice failed. We will try again in %d minutes.', 'woocommerce-superfaktura' ), $mins_to_next_attempt ) );
-					break;
+					case 'regular':
+						$order->add_order_note( sprintf( __( 'API call to create invoice failed. We will try again in %d minutes.', 'woocommerce-superfaktura' ), $mins_to_next_attempt ) );
+						break;
 
-				case 'cancel':
-					$order->add_order_note( sprintf( __( 'API call to create credit note failed. We will try again in %d minutes.', 'woocommerce-superfaktura' ), $mins_to_next_attempt ) );
-					break;
+					case 'cancel':
+						$order->add_order_note( sprintf( __( 'API call to create credit note failed. We will try again in %d minutes.', 'woocommerce-superfaktura' ), $mins_to_next_attempt ) );
+						break;
 
-				default:
-					$order->add_order_note( sprintf( __( 'API call to create document failed. We will try again in %d minutes.', 'woocommerce-superfaktura' ), $mins_to_next_attempt ) );
-					break;
+					default:
+						$order->add_order_note( sprintf( __( 'API call to create document failed. We will try again in %d minutes.', 'woocommerce-superfaktura' ), $mins_to_next_attempt ) );
+						break;
+				}
 			}
 
 			if ( ! empty( $match['order_no'] ) ) {
@@ -999,24 +1083,33 @@ class WC_SuperFaktura {
 			$order->delete_meta_data( 'wc_sf_' . $type . '_retry_match' );
 			$order->save_meta_data();
 
+			if ( is_wp_error( $search_error ) ) {
+				// Translators: %s Error of the search.
+				$note = sprintf( __( 'The plugin could not check in SuperFaktura whether the failed API call created the document (%s). The plugin did not create the document, so that it is not created twice. Check SuperFaktura. If the document is missing, create it manually.', 'woocommerce-superfaktura' ), $search_error->get_error_message() );
+				$order->add_order_note( $note );
+				// Translators: %s Order number.
+				$this->save_admin_notice( '<a href="' . esc_url( $order->get_edit_order_url() ) . '">' . esc_html( sprintf( __( 'Order #%s', 'woocommerce-superfaktura' ), $order->get_order_number() ) ) . '</a>: ' . esc_html( $note ), 'error' );
+				return;
+			}
+
 			switch ( $type ) {
 				case 'proforma':
-					$this->save_admin_notice( sprintf( __( 'API call to create proforma invoice for <a href="%s">order #%d</a> failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $order->get_edit_order_url(), $order->get_id(), $attempt ), 'error' );
+					$this->save_admin_notice( sprintf( __( 'API call to create proforma invoice for <a href="%s">order #%s</a> failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $order->get_edit_order_url(), esc_html( $order->get_order_number() ), $attempt ), 'error' );
 					$order->add_order_note( sprintf( __( 'API call to create proforma invoice failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $attempt ) );
 					break;
 
 				case 'regular':
-					$this->save_admin_notice( sprintf( __( 'API call to create invoice for <a href="%s">order #%d</a> failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $order->get_edit_order_url(), $order->get_id(), $attempt ), 'error' );
+					$this->save_admin_notice( sprintf( __( 'API call to create invoice for <a href="%s">order #%s</a> failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $order->get_edit_order_url(), esc_html( $order->get_order_number() ), $attempt ), 'error' );
 					$order->add_order_note( sprintf( __( 'API call to create invoice failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $attempt ) );
 					break;
 
 				case 'cancel':
-					$this->save_admin_notice( sprintf( __( 'API call to create credit note for <a href="%s">order #%d</a> failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $order->get_edit_order_url(), $order->get_id(), $attempt ), 'error' );
+					$this->save_admin_notice( sprintf( __( 'API call to create credit note for <a href="%s">order #%s</a> failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $order->get_edit_order_url(), esc_html( $order->get_order_number() ), $attempt ), 'error' );
 					$order->add_order_note( sprintf( __( 'API call to create credit note failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $attempt ) );
 					break;
 
 				default:
-					$this->save_admin_notice( sprintf( __( 'API call to create document for <a href="%s">order #%d</a> failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $order->get_edit_order_url(), $order->get_id(), $attempt ), 'error' );
+					$this->save_admin_notice( sprintf( __( 'API call to create document for <a href="%s">order #%s</a> failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $order->get_edit_order_url(), esc_html( $order->get_order_number() ), $attempt ), 'error' );
 					$order->add_order_note( sprintf( __( 'API call to create document failed %d times. Try creating it manually.', 'woocommerce-superfaktura' ), $attempt ) );
 					break;
 			}
@@ -1031,6 +1124,10 @@ class WC_SuperFaktura {
 	public function retry_generate_invoice( $order_id, $type, $attempt ) {
 
 		$order = wc_get_order( $order_id );
+		if ( ! $order ) {
+			// The order was deleted after the failed attempt.
+			return false;
+		}
 		$order->update_meta_data( 'wc_sf_' . $type . '_create_retry_attempts', $attempt );
 
 		// Check if the document has not been created in the meantime.
@@ -1043,7 +1140,15 @@ class WC_SuperFaktura {
 
 		// Check if the document was created in SF but we didn't get a response due to timeout and therefore the order metadata is empty.
 		$api      = $this->sf_api( $this->invoice_generator->get_order_api_credentials( $order ) );
+		$match    = $order->get_meta( 'wc_sf_' . $type . '_retry_match', true );
 		$document = $this->find_created_document( $order, $type, $api );
+
+		if ( is_wp_error( $document ) ) {
+			// Creating the document now could create it twice, so search again later with the same values.
+			$this->retry_generate_invoice_schedule( $order, $type, is_array( $match ) ? $match : array(), $document );
+			return false;
+		}
+
 		$order->delete_meta_data( 'wc_sf_' . $type . '_retry_match' );
 
 		if ( false === $document ) {
@@ -1061,6 +1166,9 @@ class WC_SuperFaktura {
 		}
 
 		if ( $document ) {
+
+			// No retry follows, so a later automatic attempt starts counting again.
+			$order->delete_meta_data( 'wc_sf_' . $type . '_create_retry_attempts' );
 
 			// Save document ID.
 			$internal_id = $document->id;
@@ -1082,6 +1190,18 @@ class WC_SuperFaktura {
 			$this->peppol->document_attached( $order, $type );
 
 			return true;
+		}
+
+		// A proforma invoice or an invoice for an order cancelled, refunded or failed after the failed attempt is no
+		// longer wanted: the credit note of the cancellation or refund was skipped, because there was no invoice yet.
+		if ( 'cancel' !== $type && $order->has_status( array( 'cancelled', 'refunded', 'failed' ) ) ) {
+			$order->delete_meta_data( 'wc_sf_' . $type . '_create_retry_attempts' );
+			$order->save();
+
+			// Translators: %s Order status.
+			$order->add_order_note( sprintf( __( 'The plugin did not create the document again, because the order is now %s. If the order needs the document, create it manually.', 'woocommerce-superfaktura' ), wc_get_order_status_name( $order->get_status() ) ) );
+
+			return false;
 		}
 
 		$order->save();
@@ -1115,8 +1235,9 @@ class WC_SuperFaktura {
 	 * @param WC_Order  $order Order.
 	 * @param string    $type  Document type.
 	 * @param WC_SF_Api $api   API client for the order.
-	 * @return object|null|false Invoice data of the document; null if there is none; false if there is one in another
-	 *                           sequence, its number is in $this->found_document_number.
+	 * @return object|null|false|WP_Error Invoice data of the document; null if there is none; false if there is one in
+	 *                                    another sequence, its number is in $this->found_document_number; WP_Error if
+	 *                                    a search failed, so it is not known whether the document exists.
 	 */
 	private function find_created_document( $order, $type, $api ) {
 		$match = $order->get_meta( 'wc_sf_' . $type . '_retry_match', true );
@@ -1127,11 +1248,43 @@ class WC_SuperFaktura {
 
 		$order_no = (string) $match['order_no'];
 		$type     = empty( $match['type'] ) ? $type : (string) $match['type'];
+		$number   = empty( $match['invoice_no_formatted'] ) ? '' : (string) $match['invoice_no_formatted'];
 		$sequence = empty( $match['sequence_id'] ) ? 0 : (int) $match['sequence_id'];
 		// Ten minutes cover a difference between the clocks of the e-shop and SuperFaktura.
 		$since = empty( $match['sent_at'] ) ? 0 : (int) $match['sent_at'] - 10 * MINUTE_IN_SECONDS;
 
-		foreach ( $this->list_documents( $api, $order_no, $type, $sequence ) as $document ) {
+		// A document number sent by the plugin is unique in the company, so it identifies the document. SuperFaktura
+		// keeps such a document without a sequence.
+		if ( '' !== $number ) {
+			$documents = $this->list_documents( $api, $order_no, $type, 0 );
+			if ( is_wp_error( $documents ) ) {
+				return $documents;
+			}
+
+			foreach ( $documents as $document ) {
+				if ( (string) ( $document->invoice_no_formatted ?? '' ) === $number ) {
+					return $document;
+				}
+			}
+
+			return null;
+		}
+
+		// A request without a sequence was numbered by the default sequence of the company. Another e-shop invoicing
+		// into the same company uses its own sequence, so look in the default one only.
+		if ( ! $sequence && $since ) {
+			$sequence = $this->default_sequence_id( $api, $type );
+			if ( is_wp_error( $sequence ) ) {
+				return $sequence;
+			}
+		}
+
+		$documents = $this->list_documents( $api, $order_no, $type, $sequence );
+		if ( is_wp_error( $documents ) ) {
+			return $documents;
+		}
+
+		foreach ( $documents as $document ) {
 			if ( $sequence && (int) ( $document->sequence_id ?? 0 ) !== $sequence ) {
 				continue;
 			}
@@ -1146,7 +1299,12 @@ class WC_SuperFaktura {
 		}
 
 		if ( $sequence && $since ) {
-			foreach ( $this->list_documents( $api, $order_no, $type, 0 ) as $document ) {
+			$documents = $this->list_documents( $api, $order_no, $type, 0 );
+			if ( is_wp_error( $documents ) ) {
+				return $documents;
+			}
+
+			foreach ( $documents as $document ) {
 				if ( $this->sf_timestamp( $document->modified ?? '' ) >= $since ) {
 					$this->found_document_number = (string) ( $document->invoice_no_formatted ?? '' );
 					return false;
@@ -1158,13 +1316,36 @@ class WC_SuperFaktura {
 	}
 
 	/**
+	 * ID of the default sequence of a document type in the SuperFaktura company.
+	 *
+	 * @param WC_SF_Api $api  API client.
+	 * @param string    $type Document type.
+	 * @return int|WP_Error Sequence ID, 0 if the company has no default one; WP_Error if loading the sequences failed.
+	 */
+	private function default_sequence_id( $api, $type ) {
+		$response = $api->getSequences();
+		if ( ! is_object( $response ) || ! empty( $response->error ) ) {
+			return new WP_Error( 'sf_search_failed', $this->search_error_message( $api, $response ) );
+		}
+
+		foreach ( WC_SF_Company_Lists::sequences( $response )[ $type ] ?? array() as $item ) {
+			if ( $item['default'] ) {
+				return (int) $item['id'];
+			}
+		}
+
+		return 0;
+	}
+
+	/**
 	 * List the documents with exactly this order number and type.
 	 *
 	 * @param WC_SF_Api $api      API client.
 	 * @param string    $order_no Order number.
 	 * @param string    $type     Document type.
 	 * @param int       $sequence Sequence ID, 0 for any.
-	 * @return array Invoice data of the documents.
+	 * @return array|WP_Error Invoice data of the documents; WP_Error if the search failed, so that a failed search
+	 *                        is not taken for one that found nothing.
 	 */
 	private function list_documents( $api, $order_no, $type, $sequence ) {
 		$params = array( 'type' => $type );
@@ -1180,8 +1361,9 @@ class WC_SuperFaktura {
 		}
 
 		$invoices = $api->invoices( $params );
-		if ( empty( $invoices->items ) || ! is_array( $invoices->items ) ) {
-			return array();
+		// A successful search returns the list in items, an empty array when it finds nothing.
+		if ( ! is_object( $invoices ) || ! empty( $invoices->error ) || ! isset( $invoices->items ) || ! is_array( $invoices->items ) ) {
+			return new WP_Error( 'sf_search_failed', $this->search_error_message( $api, $invoices ) );
 		}
 
 		$documents = array();
@@ -1193,6 +1375,33 @@ class WC_SuperFaktura {
 		}
 
 		return $documents;
+	}
+
+	/**
+	 * Describe why a search for documents failed, for the order note.
+	 *
+	 * @param WC_SF_Api $api      API client that made the search.
+	 * @param mixed     $response Response of the search.
+	 * @return string Status and message, such as 501: cURL error 28: Operation timed out.
+	 */
+	private function search_error_message( $api, $response ) {
+		$error   = $api->getLastError();
+		$status  = $error['status'] ?? '';
+		$message = $error['message'] ?? '';
+
+		if ( is_object( $response ) && ! empty( $response->error ) ) {
+			// The error flag of a 2xx response carries no status worth showing.
+			$status  = '';
+			$message = ! empty( $response->message ) ? $response->message : ( $response->error_message ?? '' );
+		}
+		if ( ! is_scalar( $message ) ) {
+			$message = wp_json_encode( $message );
+		}
+		if ( '' === (string) $message ) {
+			$message = 'Unexpected response.';
+		}
+
+		return '' === (string) $status ? (string) $message : $status . ': ' . $message;
 	}
 
 	/**
@@ -1265,38 +1474,44 @@ class WC_SuperFaktura {
 
 
 	/**
-	 * Delete invoice items.
+	 * Delete all items of a document before it is edited with the items of the order.
 	 *
-	 * @param int                                     $invoice_id Invoice ID.
-	 * @param WC_SF_Api|WC_SF_Api_At|WC_SF_Api_Cz $api SuperFaktura API client.
-	 * @return bool False when the deletion was refused by the sf_clean_invoice_items_allowed filter.
+	 * @param int       $invoice_id Invoice ID.
+	 * @param WC_SF_Api $api        API client.
+	 * @return bool|WP_Error True when the items are deleted; false when the deletion was refused by the
+	 *                       sf_clean_invoice_items_allowed filter; WP_Error when loading the document or deleting an
+	 *                       item failed, so the edit would add the new items next to old ones.
 	 */
 	public function sf_clean_invoice_items( $invoice_id, $api ) {
 		$response = $api->invoice( $invoice_id );
-		if ( ! isset( $response->error ) || 0 == $response->error ) {
-			if ( isset( $response->InvoiceItem ) && is_array( $response->InvoiceItem ) ) {
-				$delete_item_ids = array();
-				foreach ( $response->InvoiceItem as $item ) {
-					$delete_item_ids[] = $item->id;
-				}
+		if ( ! is_object( $response ) || ! empty( $response->error ) ) {
+			return new WP_Error( 'sf_load_failed', sprintf( 'Document %s could not be loaded', $invoice_id ) );
+		}
 
-				/**
-				 * Last chance to refuse replacing the document's items, now that their number is known.
-				 *
-				 * @since 1.54.0
-				 *
-				 * @param bool  $allowed         Whether to delete the items and continue regenerating.
-				 * @param int   $invoice_id      Invoice ID.
-				 * @param array $delete_item_ids IDs of the items on the document.
-				 */
-				if ( ! apply_filters( 'sf_clean_invoice_items_allowed', true, $invoice_id, $delete_item_ids ) ) {
-					return false;
-				}
+		if ( isset( $response->InvoiceItem ) && is_array( $response->InvoiceItem ) ) {
+			$delete_item_ids = array();
+			foreach ( $response->InvoiceItem as $item ) {
+				$delete_item_ids[] = $item->id;
+			}
 
-				// Delete items in chunks of 50.
-				$delete_item_ids_chunks = array_chunk( $delete_item_ids, 50 );
-				foreach ( $delete_item_ids_chunks as $delete_item_ids_chunk ) {
-					$delete_response = $api->deleteInvoiceItem( $invoice_id, $delete_item_ids_chunk );
+			/**
+			 * Last chance to refuse replacing the document's items, now that their number is known.
+			 *
+			 * @since 1.54.0
+			 *
+			 * @param bool  $allowed         Whether to delete the items and continue regenerating.
+			 * @param int   $invoice_id      Invoice ID.
+			 * @param array $delete_item_ids IDs of the items on the document.
+			 */
+			if ( ! apply_filters( 'sf_clean_invoice_items_allowed', true, $invoice_id, $delete_item_ids ) ) {
+				return false;
+			}
+
+			// Delete items in chunks of 50.
+			foreach ( array_chunk( $delete_item_ids, 50 ) as $delete_item_ids_chunk ) {
+				$delete_response = $api->deleteInvoiceItem( $invoice_id, $delete_item_ids_chunk );
+				if ( ! is_object( $delete_response ) || ! empty( $delete_response->error ) ) {
+					return new WP_Error( 'sf_delete_failed', sprintf( 'Items of document %s could not be deleted', $invoice_id ) );
 				}
 			}
 		}
@@ -1406,7 +1621,7 @@ class WC_SuperFaktura {
 						// A document sent via Peppol is not regenerated, say so.
 						return $generated;
 					}
-					$result = $result && $generated;
+					$result = $result && $generated && ! is_wp_error( $generated );
 					// Only the documents that go via Peppol decide whether the held sending may go.
 					$failed = $failed || ( 'proforma' !== $type && ( ! $generated || is_wp_error( $generated ) ) );
 				}
@@ -1609,6 +1824,10 @@ class WC_SuperFaktura {
 
 				case 904:
 					$explanation = __( 'SuperFaktura reported a payment for an invoice that does not belong to exactly one order in this shop. Either no order has it (for example an invoice issued directly in SuperFaktura, or an order in the trash), or several orders have the same invoice.', 'woocommerce-superfaktura' );
+					break;
+
+				case 909:
+					$explanation = __( 'The connection to SuperFaktura failed while checking the payment. The plugin checks the payment again in 5, 30 and 60 minutes. If the last check fails too, it adds a note to the order.', 'woocommerce-superfaktura' );
 					break;
 
 				case 902:

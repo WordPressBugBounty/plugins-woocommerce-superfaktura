@@ -129,6 +129,34 @@ class WC_SF_Invoice {
 
 
 	/**
+	 * Stop creating or editing a document because a check in SuperFaktura failed, and log why.
+	 *
+	 * Going on without the check could create the document twice or double its items.
+	 *
+	 * @param WC_Order  $order   Order.
+	 * @param string    $type    Document type.
+	 * @param WC_SF_Api $api     API client that made the failed request.
+	 * @param string    $context What could not be checked, for the API log.
+	 * @return WP_Error
+	 */
+	private function document_check_failed( $order, $type, $api, $context ) {
+		$error = $api->getLastError();
+		$this->wc_sf->wc_sf_log(
+			array(
+				'order_id'         => $order->get_id(),
+				'document_type'    => $type,
+				'request_type'     => 'create',
+				'response_status'  => (int) ( $error['status'] ?? 999 ),
+				'response_message' => $context . ': ' . (string) ( $error['message'] ?? '' ),
+			)
+		);
+
+		return new WP_Error( 'check_failed', __( 'The document was not created or changed, because the plugin could not check its current state in SuperFaktura. Try again later.', 'woocommerce-superfaktura' ) );
+	}
+
+
+
+	/**
 	 * SuperFaktura API credentials for the documents of an order.
 	 *
 	 * @param WC_Order $order Order.
@@ -188,6 +216,14 @@ class WC_SF_Invoice {
 			return false;
 		}
 
+		// A retry after a failed request first looks for the document SuperFaktura may have created anyway. Creating it
+		// another way before that could create it twice. The retries end within two hours, so an older record is left
+		// over (e.g. a deleted scheduled action) and blocks nothing.
+		$retry_match = $refund || $force_create ? null : $order->get_meta( 'wc_sf_' . $type . '_retry_match', true );
+		if ( is_array( $retry_match ) && time() - (int) ( $retry_match['sent_at'] ?? 0 ) < 6 * HOUR_IN_SECONDS ) {
+			return new WP_Error( 'retry_pending', __( 'The previous attempt to create the document failed. A retry is scheduled. It first checks in SuperFaktura whether the document was created and creates it only if it was not. Wait for the retry.', 'woocommerce-superfaktura' ) );
+		}
+
 		try {
 
 			$api = $this->wc_sf->sf_api( $this->get_order_api_credentials( $order ) );
@@ -216,8 +252,11 @@ class WC_SF_Invoice {
 					$old_invoice        = $api->invoice( $sf_id );
 					if ( empty( $old_invoice ) ) {
 						$error = $api->getLastError();
-						if ( isset( $error['status'] ) && '404' === $error['status'] ) {
+						if ( isset( $error['status'] ) && 404 === (int) $error['status'] ) {
 							$old_invoice_exists = false;
+						} else {
+							// Without the document it is not known whether to edit it or create a new one.
+							return $this->document_check_failed( $order, $type, $api, sprintf( 'Document %s could not be loaded', $sf_id ) );
 						}
 					}
 
@@ -231,7 +270,12 @@ class WC_SF_Invoice {
 							return new WP_Error( 'peppol_sent', __( 'Document was not changed, because it was sent via Peppol (eFaktúra). It can be corrected by a credit note only.', 'woocommerce-superfaktura' ) );
 						}
 
-						if ( false === $this->wc_sf->sf_clean_invoice_items( $sf_id, $api ) ) {
+						$cleaned = $this->wc_sf->sf_clean_invoice_items( $sf_id, $api );
+						if ( is_wp_error( $cleaned ) ) {
+							// The edit would add the new items next to the old ones that are still there.
+							return $this->document_check_failed( $order, $type, $api, $cleaned->get_error_message() );
+						}
+						if ( false === $cleaned ) {
 							return new WP_Error( 'regeneration_refused', __( 'Document was not regenerated, because replacing its items was refused.', 'woocommerce-superfaktura' ) );
 						}
 						$edit = true;
@@ -243,7 +287,8 @@ class WC_SF_Invoice {
 				// The site part keeps e-shops on one server, whose order IDs overlap, from blocking each other. It does not
 				// use home_url(), which multilingual plugins change per request.
 				$lock_file = get_temp_dir() . sprintf( 'lock_%s_%s_%s_%s', substr( md5( ABSPATH . get_current_blog_id() ), 0, 8 ), $order->get_id(), $type . ( $refund ? '_' . $refund->get_id() : '' ), date( 'YmdHi' ) );
-				$fp = fopen( $lock_file, 'x' );
+				// An existing lock is the expected outcome for a concurrent request, not an error worth a PHP warning.
+				$fp = @fopen( $lock_file, 'x' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 				if ( ! $fp ) {
 					throw new Exception( __( 'Request failed because of concurrency check.', 'woocommerce-superfaktura' ) );
 				}
@@ -258,7 +303,34 @@ class WC_SF_Invoice {
 				if ( $sf_proforma_id ) {
 					$proforma        = $api->invoice( $sf_proforma_id );
 					$proforma_loaded = true;
-					$related_id      = $this->paid_proforma_invoice_id( $proforma );
+					$proforma_error  = $api->getLastError();
+					if ( empty( $proforma ) && 404 !== (int) ( $proforma_error['status'] ?? 0 ) ) {
+						// SuperFaktura may have issued the invoice from the paid proforma, so creating one could make a second.
+						if ( isset( $fp ) && $fp ) {
+							fclose( $fp );
+							unlink( $lock_file );
+						}
+
+						$failed = $this->document_check_failed( $order, $type, $api, sprintf( 'Proforma invoice %s could not be loaded', $sf_proforma_id ) );
+
+						// A failed connection is retried like a failed request to create the document. Nothing was sent,
+						// so the retry finds nothing and creates the invoice.
+						if ( ! isset( $_GET[ 'sf_invoice_' . $type . '_create' ] ) && 'yes' === get_option( 'woocommerce_sf_retry_failed_api_calls', 'no' ) && 501 === (int) ( $proforma_error['status'] ?? 0 ) ) {
+							$this->wc_sf->retry_generate_invoice_schedule(
+								$order,
+								$type,
+								array(
+									'order_no'    => (string) $order->get_order_number(),
+									'type'        => $type,
+									'sequence_id' => (string) get_option( 'woocommerce_sf_invoice_sequence_id', '' ),
+									'sent_at'     => time(),
+								)
+							);
+						}
+
+						return $failed;
+					}
+					$related_id = $this->paid_proforma_invoice_id( $proforma );
 					if ( $related_id ) {
 						$attached = $this->wc_sf->attach_regular_invoice( $order, $related_id, $api );
 
@@ -1429,10 +1501,11 @@ class WC_SF_Invoice {
 					$order,
 					$type,
 					array(
-						'order_no'    => (string) ( $sent['order_no'] ?? '' ),
-						'type'        => (string) ( $sent['type'] ?? $type ),
-						'sequence_id' => empty( $sent['sequence_id'] ) ? '' : (string) $sent['sequence_id'],
-						'sent_at'     => time(),
+						'order_no'             => (string) ( $sent['order_no'] ?? '' ),
+						'type'                 => (string) ( $sent['type'] ?? $type ),
+						'sequence_id'          => empty( $sent['sequence_id'] ) ? '' : (string) $sent['sequence_id'],
+						'invoice_no_formatted' => (string) ( $sent['invoice_no_formatted'] ?? '' ),
+						'sent_at'              => time(),
 					)
 				);
 			}

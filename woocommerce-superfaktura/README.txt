@@ -4,7 +4,7 @@ Tags: superfaktura, invoice, faktura, proforma, woocommerce
 Requires at least: 4.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.64.3
+Stable tag: 1.64.5
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -107,6 +107,21 @@ Check the API e-mail, API key and Company ID in *Authorization* and use *Test AP
 You can read more about SuperFaktura API integration at [superfaktura.sk/api](https://www.superfaktura.sk/api/).
 
 == Changelog ==
+
+= 1.64.5 (2026-12-03) =
+* Oprava: Keď pri automatickom párovaní platby zlyhá spojenie so SuperFaktúrou aj pri opakovanej kontrole, plugin platbu skontroluje znova o 30 a 60 minút. Ak zlyhá aj posledná kontrola, plugin pridá do poznámky objednávky upozornenie. Vo verzii 1.64.4 sa opakovanie po prvej kontrole zastavilo.
+* Oprava: Nastavenie Zabrániť duplicite dokumentov nezapisuje do PHP logu varovanie, keď zablokuje súbežnú požiadavku.
+
+= 1.64.4 (2026-12-03) =
+* Oprava: Nastavenie Zopakovať neúspešné API volania na vytvorenie dokumentu nevytvorí doklad znova, keď zlyhá aj vyhľadanie dokladu v SuperFaktúre. Plugin vyhľadanie zopakuje pri ďalšom pokuse. Ak zlyhá aj posledný pokus, plugin upozorní, aby ste doklad skontrolovali v SuperFaktúre.
+* Oprava: Keď zlyhá načítanie zálohovej faktúry zo SuperFaktúry, plugin faktúru nevytvorí. Nevznikne tak druhá faktúra popri tej, ktorú SuperFaktúra vystavila zo zaplatenej zálohovej faktúry.
+* Oprava: Úprava dokladu skončí chybou, keď zlyhá jeho načítanie alebo zmazanie starých položiek. Doklad tak nemá položky dvakrát.
+* Oprava: Úprava dokladu, ktorý bol v SuperFaktúre zmazaný, vytvorí nový doklad.
+* Oprava: Opakovanie neúspešného API volania nevytvorí zálohovú faktúru ani faktúru pre objednávku, ktorá je medzitým zrušená, vrátená alebo neúspešná. Kým opakovanie čaká, plugin ten istý doklad nevytvorí inou cestou.
+* Oprava: Opakovanie neúspešného API volania pre e-shop bez nastaveného číselníka hľadá doklad len v predvolenom číselníku firmy. Doklad iného e-shopu s rovnakým číslom objednávky nepripojí.
+* Oprava: Opakovanie neúspešného API volania pripojí aj doklad s vlastným číslom dokladu. SuperFaktúra taký doklad vedie bez číselníka.
+* Oprava: Keď pri automatickom párovaní platby zlyhá spojenie so SuperFaktúrou, plugin platbu skontroluje znova o 5, 30 a 60 minút.
+* Oprava: Upozornenie na neúspešné vytvorenie dokladu uvádza číslo objednávky namiesto jej ID.
 
 = 1.64.3 (2026-12-02) =
 * Oprava: Nastavenie Zopakovať neúspešné API volania na vytvorenie dokumentu pripojí k objednávke len doklad s jej číslom objednávky, typom dokladu a číselníkom. Ak medzitým vznikol doklad s týmto číslom objednávky v inom číselníku, plugin druhý doklad nevytvorí a upozorní na to v poznámke objednávky.

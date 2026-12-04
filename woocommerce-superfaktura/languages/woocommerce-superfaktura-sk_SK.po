@@ -1273,10 +1273,10 @@ msgstr "Doklad sa nepodarilo vytvoriť. Plugin to skúsi znova o %d minút."
 #: includes/class-wc-superfaktura.php:708
 #, php-format
 msgid ""
-"API call to create proforma invoice for <a href=\"%s\">order #%d</a> failed %d "
+"API call to create proforma invoice for <a href=\"%s\">order #%s</a> failed %d "
 "times. Try creating it manually."
 msgstr ""
-"Zálohovú faktúru pre <a href=\"%s\">objednávku č. %d</a> sa %d-krát "
+"Zálohovú faktúru pre <a href=\"%s\">objednávku č. %s</a> sa %d-krát "
 "nepodarilo vytvoriť. Vytvorte ju ručne."
 
 #: includes/class-wc-superfaktura.php:709
@@ -1288,10 +1288,10 @@ msgstr "Zálohovú faktúru sa %d-krát nepodarilo vytvoriť. Vytvorte ju ručne
 #: includes/class-wc-superfaktura.php:713
 #, php-format
 msgid ""
-"API call to create invoice for <a href=\"%s\">order #%d</a> failed %d times. "
+"API call to create invoice for <a href=\"%s\">order #%s</a> failed %d times. "
 "Try creating it manually."
 msgstr ""
-"Faktúru pre <a href=\"%s\">objednávku č. %d</a> sa %d-krát nepodarilo "
+"Faktúru pre <a href=\"%s\">objednávku č. %s</a> sa %d-krát nepodarilo "
 "vytvoriť. Vytvorte ju ručne."
 
 #: includes/class-wc-superfaktura.php:714
@@ -1302,10 +1302,10 @@ msgstr "Faktúru sa %d-krát nepodarilo vytvoriť. Vytvorte ju ručne."
 #: includes/class-wc-superfaktura.php:718
 #, php-format
 msgid ""
-"API call to create credit note for <a href=\"%s\">order #%d</a> failed %d "
+"API call to create credit note for <a href=\"%s\">order #%s</a> failed %d "
 "times. Try creating it manually."
 msgstr ""
-"Dobropis pre <a href=\"%s\">objednávku č. %d</a> sa %d-krát nepodarilo "
+"Dobropis pre <a href=\"%s\">objednávku č. %s</a> sa %d-krát nepodarilo "
 "vytvoriť. Vytvorte ho ručne."
 
 #: includes/class-wc-superfaktura.php:719
@@ -1316,10 +1316,10 @@ msgstr "Dobropis sa %d-krát nepodarilo vytvoriť. Vytvorte ho ručne."
 #: includes/class-wc-superfaktura.php:723
 #, php-format
 msgid ""
-"API call to create document for <a href=\"%s\">order #%d</a> failed %d times. "
+"API call to create document for <a href=\"%s\">order #%s</a> failed %d times. "
 "Try creating it manually."
 msgstr ""
-"Doklad pre <a href=\"%s\">objednávku č. %d</a> sa %d-krát nepodarilo "
+"Doklad pre <a href=\"%s\">objednávku č. %s</a> sa %d-krát nepodarilo "
 "vytvoriť. Vytvorte ho ručne."
 
 #: includes/class-wc-superfaktura.php:724
@@ -3266,3 +3266,37 @@ msgstr "Pri stave objednávky %s"
 #, php-format
 msgid "SuperFaktura has document %s with this order number in a different sequence than the plugin sent. The plugin did not create a new document, so that it is not created twice. Check which order the document belongs to. If it does not belong to this one, create the document manually."
 msgstr "V SuperFaktúre je doklad %s s číslom tejto objednávky v inom číselníku, než aký poslal plugin. Plugin nový doklad nevytvoril, aby nevznikol dvakrát. Skontrolujte, ku ktorej objednávke doklad patrí. Ak k tejto nepatrí, vytvorte doklad ručne."
+
+#. Translators: %1$s Error of the search, %2$d Minutes.
+#: includes/class-wc-superfaktura.php
+#, php-format
+msgid "The plugin could not check in SuperFaktura whether the failed API call created the document (%1$s). The plugin did not create the document again, so that it is not created twice. It will check again in %2$d minutes."
+msgstr "Plugin nevedel v SuperFaktúre overiť, či neúspešné API volanie vytvorilo doklad (%1$s). Plugin doklad znova nevytvoril, aby nevznikol dvakrát. Overenie zopakuje o %2$d minút."
+
+#. Translators: %s Error of the search.
+#: includes/class-wc-superfaktura.php
+#, php-format
+msgid "The plugin could not check in SuperFaktura whether the failed API call created the document (%s). The plugin did not create the document, so that it is not created twice. Check SuperFaktura. If the document is missing, create it manually."
+msgstr "Plugin nevedel v SuperFaktúre overiť, či neúspešné API volanie vytvorilo doklad (%s). Plugin doklad nevytvoril, aby nevznikol dvakrát. Skontrolujte SuperFaktúru. Ak doklad chýba, vytvorte ho ručne."
+
+#: includes/class-wc-sf-invoice.php
+msgid "The previous attempt to create the document failed. A retry is scheduled. It first checks in SuperFaktura whether the document was created and creates it only if it was not. Wait for the retry."
+msgstr "Predchádzajúci pokus o vytvorenie dokladu zlyhal. Plugin naplánoval ďalší pokus. Ten najprv overí v SuperFaktúre, či doklad vznikol, a vytvorí ho, len ak nevznikol. Počkajte na ďalší pokus."
+
+#: includes/class-wc-sf-invoice.php
+msgid "The document was not created or changed, because the plugin could not check its current state in SuperFaktura. Try again later."
+msgstr "Plugin doklad nevytvoril ani nezmenil, lebo nevedel v SuperFaktúre overiť jeho aktuálny stav. Skúste to znova neskôr."
+
+#. Translators: %s Order status.
+#: includes/class-wc-superfaktura.php
+#, php-format
+msgid "The plugin did not create the document again, because the order is now %s. If the order needs the document, create it manually."
+msgstr "Plugin doklad znova nevytvoril, lebo objednávka je teraz v stave %s. Ak objednávka doklad potrebuje, vytvorte ho ručne."
+
+#: includes/class-wc-superfaktura.php
+msgid "The plugin could not check in SuperFaktura whether the payment of the document was received. Check the payment in SuperFaktura. If the document is paid, mark the order as paid."
+msgstr "Plugin nevedel v SuperFaktúre overiť, či prišla platba dokladu. Skontrolujte platbu v SuperFaktúre. Ak je doklad zaplatený, označte objednávku ako zaplatenú."
+
+#: includes/class-wc-superfaktura.php
+msgid "The connection to SuperFaktura failed while checking the payment. The plugin checks the payment again in 5, 30 and 60 minutes. If the last check fails too, it adds a note to the order."
+msgstr "Pri kontrole platby zlyhalo spojenie so SuperFaktúrou. Plugin platbu skontroluje znova o 5, 30 a 60 minút. Ak zlyhá aj posledná kontrola, pridá k objednávke poznámku."

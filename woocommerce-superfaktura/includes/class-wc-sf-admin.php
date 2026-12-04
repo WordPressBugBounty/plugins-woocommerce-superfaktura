@@ -254,6 +254,14 @@ class WC_SF_Admin {
 				echo wp_kses( '<div class="notice notice-error is-dismissible"><p>' . __( 'Documents were not regenerated.', 'woocommerce-superfaktura' ) . ' ' . $see_api_log . '</p></div>', $this->wc_sf->allowed_tags );
 				break;
 
+			case 'retry_pending':
+				echo wp_kses( '<div class="notice notice-error is-dismissible"><p>' . __( 'The previous attempt to create the document failed. A retry is scheduled. It first checks in SuperFaktura whether the document was created and creates it only if it was not. Wait for the retry.', 'woocommerce-superfaktura' ) . '</p></div>', $this->wc_sf->allowed_tags );
+				break;
+
+			case 'check_failed':
+				echo wp_kses( '<div class="notice notice-error is-dismissible"><p>' . __( 'The document was not created or changed, because the plugin could not check its current state in SuperFaktura. Try again later.', 'woocommerce-superfaktura' ) . ' ' . $see_api_log . '</p></div>', $this->wc_sf->allowed_tags );
+				break;
+
 			case 'duplicate_document':
 				echo wp_kses( '<div class="notice notice-error is-dismissible"><p>' . __( 'Document was not created, because it already exists.', 'woocommerce-superfaktura' ) . '</p></div>', $this->wc_sf->allowed_tags );
 				break;
