@@ -4,7 +4,7 @@ Tags: superfaktura, invoice, faktura, proforma, woocommerce
 Requires at least: 4.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.64.5
+Stable tag: 1.65.1
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -107,6 +107,34 @@ Check the API e-mail, API key and Company ID in *Authorization* and use *Test AP
 You can read more about SuperFaktura API integration at [superfaktura.sk/api](https://www.superfaktura.sk/api/).
 
 == Changelog ==
+
+= 1.65.1 (2026-12-07) =
+* Zmena: Odkaz „Odoslať aj tak“ v boxe Faktúry v objednávke sa volá „Odoslať napriek rozdielu“. Odošle cez Peppol doklad, ktorý zadržala kontrola súčtu.
+* Zmena: Pri doklade, ktorý zadržala kontrola súčtu, sa odkaz „Odoslať cez Peppol“ volá „Skontrolovať znova“. Ak na odkaz kliknete, plugin porovná súčty ešte raz a doklad odošle, len ak sa zhodujú.
+
+= 1.65.0 (2026-12-07) =
+* Nové: Pred odoslaním cez Peppol plugin skontroluje, či sa súčet faktúry alebo dobropisu v SuperFaktúre zhoduje s objednávkou. Ak sa líši, plugin doklad neodošle a pridá poznámku do objednávky. Ak ide len o rozdiel zo zaokrúhlenia, odošlite doklad odkazom „Odoslať aj tak“ v boxe Faktúry v objednávke. Kontrolu vypnete v nastaveniach eFaktúry.
+* Nové: Ak ste doklady cez Peppol odosielali už pred aktualizáciou, nastavenie Kontrola súčtu je po aktualizácii vypnuté. Odosielanie tak funguje ako doteraz. Na vypnutú kontrolu plugin upozorní v administrácii. Kontrolu zapnete v časti eFaktúra. Pred zapnutím skontrolujte zaokrúhľovanie podľa nasledujúceho bodu. Ak nastavenie Odosielanie cez Peppol zapnete až po aktualizácii, kontrola je zapnutá.
+* Nové: Ak zadávate ceny bez DPH a v nastavení Spôsob zaokrúhľovania DPH máte vybrané Za celý dokument alebo Maloobchod (pre ceny s DPH), súčet faktúry v SuperFaktúre sa často líši od súčtu objednávky o cent. Zapnutá kontrola preto zadrží aj správne faktúry. Ak chcete kontrolu používať, vyberte v časti Faktúra v nastavení Spôsob zaokrúhľovania DPH možnosť Po položkách. Ak WooCommerce vo vašom obchode zaokrúhľuje daň pri medzisúčte (WooCommerce → Nastavenia → Daň → Zaokrúhľovanie), súčet faktúry sa pri niektorých objednávkach líši od súčtu objednávky o cent. Rozdiel vzniká pri každej možnosti nastavenia Spôsob zaokrúhľovania DPH. Doklad zadržaný pre takýto rozdiel odošlete odkazom „Odoslať aj tak“ v boxe Faktúry v objednávke.
+* Nové: Filtrom sf_peppol_expected_total zmeníte súčet, s ktorým plugin porovnáva doklad pred odoslaním cez Peppol.
+* Zmena: Ak plugin inštalujete nanovo a zadávate ceny bez DPH, v nastavení Spôsob zaokrúhľovania DPH je predvolene vybrané Po položkách. Plugin tak zaokrúhľuje DPH rovnako ako WooCommerce. Súčet faktúry sa preto zhoduje so súčtom objednávky. Existujúce inštalácie s cenami bez DPH si ponechajú doterajší spôsob. Ak ste ho nikdy nemenili, je to Za celý dokument. Uložený spôsob sa nezmení, ani keď neskôr vo WooCommerce prepnete medzi cenami s DPH a cenami bez DPH.
+* Zmena: Možnosť Maloobchod (odporúčaný pre e-shopy) v nastavení Spôsob zaokrúhľovania DPH sa volá Maloobchod (pre ceny s DPH). Popis nastavenia uvádza, ktorý spôsob zvoliť pri cenách s DPH a ktorý pri cenách bez DPH.
+* Zmena: Keď je zapnuté nastavenie Kontrola súčtu, plugin pri odoslaní faktúry alebo dobropisu cez Peppol spotrebuje dve volania API namiesto jedného. Hromadné akcie s oboma volaniami počítajú, keď overujú denný limit API.
+* Zmena: Plugin zobrazuje chybové hlásenia v administrácii v jazyku administrácie. Odpoveď SuperFaktúry alebo servera a chybu pripojenia zobrazí pod hlásením v pôvodnom znení s označením Technická odpoveď. Správy v API logu zostávajú v angličtine.
+* Zmena: Plugin volá filtre sf_discount_data a sf_fee_data pre každú sadzbu DPH zvlášť. Sadzbu odovzdá ako nový parameter. Filter sf_discount_data ju dostane ako tretí parameter, filter sf_fee_data ako štvrtý.
+* Zmena: Plugin volá filter sf_refund_data aj pre dobropis na celú objednávku s vrátenými platbami. Pri vrátenej položke s DPH vo viacerých sadzbách ho volá pre každú sadzbu zvlášť.
+* Oprava: Keď máte v nastavení Kupón v položkách na faktúre vybrané Spolu a zľavnené produkty majú rôzne sadzby DPH, plugin uvedie zľavu ako samostatnú položku pre každú sadzbu. Rekapitulácia DPH na doklade sa potom zhoduje s objednávkou. Doteraz mala celá zľava najvyššiu sadzbu DPH v objednávke.
+* Oprava: Poplatok má na doklade sadzbu DPH, ktorú má v objednávke. Platí to aj pre sadzbu s desatinným miestom (napríklad 5,5 %), pre sadzbu krajiny zákazníka v režime OSS a pre poplatok, ktorý v objednávke nemá DPH. Doteraz plugin sadzbu poplatku zaokrúhľoval na celé percentá alebo ju bral z nastavení daní.
+* Oprava: Keď doprava v objednávke nemá DPH, plugin ju uvedie na faktúre aj na dobropise bez DPH. Súčet dokladu bol správny aj doteraz. Rekapitulácia DPH však pri doprave uvádzala sadzbu, ktorá sa v obchode uplatňuje na dopravu.
+* Oprava: Dobropis k vráteniu platby rozdelí vrátenú položku s DPH vo viacerých sadzbách na samostatné položky, jednu pre každú sadzbu. Viac sadzieb DPH má napríklad záporný poplatok, ktorý WooCommerce rozpočíta medzi produkty s rôznymi sadzbami.
+* Oprava: Poplatok s DPH vo viacerých sadzbách rozdelí plugin na doklade na samostatné položky, jednu pre každú sadzbu. Doteraz mal celý poplatok jednu sadzbu vypočítanú ako priemer.
+* Oprava: Ak je nastavenie Dobropisy vypnuté a objednávka má vrátené platby, dobropis vytvorený v boxe Faktúry má rovnaké položky ako dobropisy k jednotlivým vráteniam. Vrátená doprava, poplatky a sumy vrátené bez výberu položiek majú vlastnú sadzbu DPH. Súčet dobropisu sa rovná vrátenej sume.
+* Oprava: Keď je zapnuté nastavenie Odpočítať refundovaný počet položiek na faktúre a objednávka má kupón, plugin na faktúre uplatní zľavu len na zostávajúce kusy. Faktúra uvádza zľavu pri každej položke v percentách.
+* Oprava: Objednávky z verzií WooCommerce starších ako 3.7 a niektoré importované objednávky nemajú uložené sadzby DPH. Plugin pre ne vezme sadzbu z nastavení daní, ak DPH vypočítaná s touto sadzbou zodpovedá DPH v objednávke. Ak nezodpovedá, plugin doklad nevytvorí a do poznámky objednávky napíše, že ho treba vystaviť ručne v SuperFaktúre. Doteraz mali takéto doklady všetky položky bez DPH.
+* Oprava: Keď vytvorenie dokladu zlyhá, ďalší pokus môžete spustiť hneď. Doteraz ho nastavenie Zabrániť duplicite dokumentov blokovalo do konca minúty.
+* Oprava: Keď server nedovolí vytvoriť dočasný súbor, ktorý nastavenie Zabrániť duplicite dokumentov potrebuje, plugin uvedie príčinu a poradí, čo urobiť. Doteraz plugin hlásil, že požiadavka zlyhala pre súbežné API volania.
+* Oprava: Keď pri automatickom párovaní platby zlyhá spojenie so SuperFaktúrou a opakovaná kontrola platby je už naplánovaná, API log uvedie, že kontrola je už naplánovaná. Doteraz uvádzal čas ďalšej kontroly, ktorú plugin nenaplánoval.
+* Oprava: Opakovaná kontrola platby funguje aj so staršími verziami WooCommerce, ktoré obsahujú knižnicu Action Scheduler staršiu ako 3.3. Vo verziách pluginu 1.64.4 a 1.64.5 s nimi končila chybou PHP.
 
 = 1.64.5 (2026-12-03) =
 * Oprava: Keď pri automatickom párovaní platby zlyhá spojenie so SuperFaktúrou aj pri opakovanej kontrole, plugin platbu skontroluje znova o 30 a 60 minút. Ak zlyhá aj posledná kontrola, plugin pridá do poznámky objednávky upozornenie. Vo verzii 1.64.4 sa opakovanie po prvej kontrole zastavilo.

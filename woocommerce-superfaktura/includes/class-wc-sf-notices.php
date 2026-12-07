@@ -34,6 +34,27 @@ class WC_SF_Notices {
 	const USER_META = 'wc_sf_dismissed_notices';
 
 	/**
+	 * Option set by the upgrade to 1.65.0 when it left the Peppol total check off (see
+	 * WC_SuperFaktura::peppol_check_off_for_existing_shop()). Its value is the reason, one of the three below.
+	 */
+	const PEPPOL_CHECK_OFF_OPTION = 'wc_sf_peppol_check_off_notice';
+
+	/**
+	 * Reason of the turned off check: prices without VAT with the VAT rounding "document" or "item_ext".
+	 */
+	const PEPPOL_CHECK_OFF_ROUNDING = 'yes';
+
+	/**
+	 * Reason of the turned off check: WooCommerce rounds tax at subtotal level.
+	 */
+	const PEPPOL_CHECK_OFF_SUBTOTAL = 'subtotal';
+
+	/**
+	 * Reason of the turned off check: the shop sent via Peppol before the upgrade, sending works as before.
+	 */
+	const PEPPOL_CHECK_OFF_UPGRADE = 'upgrade';
+
+	/**
 	 * Transient caching the unresolved document failures.
 	 */
 	const ERRORS_TRANSIENT = 'wc_sf_document_errors';
@@ -177,7 +198,7 @@ class WC_SF_Notices {
 	 */
 	public function enqueue_scripts() {
 		$errors = $this->get_user_errors();
-		if ( ! $this->get_message( 'notice' ) && ! $this->get_message( 'hero' ) && ! $errors['errors'] ) {
+		if ( ! $this->get_message( 'notice' ) && ! $this->get_message( 'hero' ) && ! $errors['errors'] && ! $this->peppol_check_off_due() ) {
 			return;
 		}
 
@@ -198,6 +219,7 @@ class WC_SF_Notices {
 	 */
 	public function render_notices() {
 		$this->render_document_errors();
+		$this->render_peppol_check_off();
 
 		$message = $this->get_message( 'notice' );
 		if ( $message ) {
@@ -216,7 +238,7 @@ class WC_SF_Notices {
 		}
 
 		$notice = isset( $_POST['notice'] ) ? sanitize_key( wp_unslash( $_POST['notice'] ) ) : '';
-		$known  = array( 'efaktura_notice', 'efaktura_hero', 'document_errors' );
+		$known  = array( 'efaktura_notice', 'efaktura_hero', 'document_errors', 'peppol_check_off' );
 		$data   = $this->get_messages();
 		foreach ( $data['messages'] as $message ) {
 			if ( is_array( $message ) && ! empty( $message['id'] ) && is_string( $message['id'] ) ) {
@@ -259,6 +281,73 @@ class WC_SF_Notices {
 		$dismissed = get_user_option( self::USER_META, get_current_user_id() );
 
 		return is_array( $dismissed ) ? $dismissed : array();
+	}
+
+	/**
+	 * Whether the notice about the Peppol total check turned off by the upgrade is shown to the current user.
+	 *
+	 * Shown until the user closes it, while the check stays off and the shop sends via Peppol; once the check is turned
+	 * on, it is gone for all.
+	 *
+	 * @return bool
+	 */
+	private function peppol_check_off_due() {
+		if ( ! in_array( get_option( self::PEPPOL_CHECK_OFF_OPTION ), array( self::PEPPOL_CHECK_OFF_ROUNDING, self::PEPPOL_CHECK_OFF_SUBTOTAL, self::PEPPOL_CHECK_OFF_UPGRADE ), true ) ) {
+			return false;
+		}
+		if ( 'no' !== get_option( 'woocommerce_sf_peppol_check_total', 'yes' ) ) {
+			delete_option( self::PEPPOL_CHECK_OFF_OPTION );
+			return false;
+		}
+		if ( 'yes' !== get_option( 'woocommerce_sf_peppol', 'no' ) ) {
+			return false;
+		}
+		if ( ! current_user_can( 'manage_woocommerce' ) || wp_doing_ajax() ) {
+			return false;
+		}
+		if ( ! $this->is_notice_screen() && ! $this->is_settings_tab() ) {
+			return false;
+		}
+
+		$dismissed = $this->get_dismissed();
+		return empty( $dismissed['peppol_check_off'] );
+	}
+
+	/**
+	 * Print the notice about the Peppol total check turned off by the upgrade to 1.65.0.
+	 */
+	private function render_peppol_check_off() {
+		if ( ! $this->peppol_check_off_due() ) {
+			return;
+		}
+
+		$settings = admin_url( 'admin.php?page=wc-settings&tab=superfaktura' );
+		$rounding = '<a href="' . esc_url( $settings . '&section=invoice' ) . '">' . esc_html__( 'VAT rounding', 'woocommerce-superfaktura' ) . '</a>';
+		$check    = '<a href="' . esc_url( $settings . '&section=efaktura' ) . '">' . esc_html__( 'Check the total', 'woocommerce-superfaktura' ) . '</a>';
+
+		$why = get_option( self::PEPPOL_CHECK_OFF_OPTION );
+		if ( self::PEPPOL_CHECK_OFF_UPGRADE === $why ) {
+			$reason = __( 'The plugin can check before sending via Peppol whether the document total equals the order total. The check is turned off in your shop, so sending via Peppol works as before the update.', 'woocommerce-superfaktura' );
+			// Translators: %s Link to the setting "Check the total".
+			$advice = sprintf( __( 'Turn on "%s" to use the check. The plugin then holds a document whose total differs from the order. If it differs only by rounding, you send it with the "Send despite the difference" link in the order.', 'woocommerce-superfaktura' ), $check );
+		} elseif ( self::PEPPOL_CHECK_OFF_SUBTOTAL === $why ) {
+			$reason = __( 'The plugin turned off the total check before sending via Peppol. WooCommerce rounds tax at subtotal level in your shop (WooCommerce > Settings > Tax > Rounding). The invoice total in SuperFaktura then differs from the order total by a cent for some orders. The check would therefore hold correct invoices.', 'woocommerce-superfaktura' );
+			// Translators: %s Link to the setting "Check the total".
+			$advice = sprintf( __( 'You can turn on "%s" nevertheless. You then send a document whose total differs only by rounding with the "Send despite the difference" link in the order.', 'woocommerce-superfaktura' ), $check );
+		} else {
+			$reason = __( 'The plugin turned off the total check before sending via Peppol. With prices without VAT and your VAT rounding, the invoice total in SuperFaktura often differs from the order total by a cent. The check would then hold correct invoices.', 'woocommerce-superfaktura' );
+			// Translators: %1$s Link to the setting "VAT rounding", %2$s Its choice "Per item", %3$s Link to the setting "Check the total".
+			$advice = sprintf( __( 'Set "%1$s" to "%2$s". Then turn on "%3$s".', 'woocommerce-superfaktura' ), $rounding, esc_html__( 'Per item', 'woocommerce-superfaktura' ), $check );
+		}
+		?>
+		<div class="notice notice-warning is-dismissible wc-sf-peppol-check-off" data-wc-sf-notice="peppol_check_off">
+			<p>
+				<strong><?php esc_html_e( 'SuperFaktúra', 'woocommerce-superfaktura' ); ?></strong>:
+				<?php echo esc_html( $reason ); ?>
+			</p>
+			<p><?php echo wp_kses( $advice, array( 'a' => array( 'href' => array() ) ) ); ?></p>
+		</div>
+		<?php
 	}
 
 	/**
@@ -1344,14 +1433,13 @@ class WC_SF_Notices {
 							echo esc_html( sprintf( __( 'Order #%s', 'woocommerce-superfaktura' ), $order->get_order_number() ) );
 							?>
 						</a>
-						– <?php echo esc_html( $type ); ?>: <?php echo esc_html( preg_replace( '/ in \S+:\d+$/', '', wp_strip_all_tags( (string) $row['response_message'] ) ) ); ?>
-						<span class="wc-sf-document-errors__time">(<?php echo esc_html( mysql2date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $row['time'] ) ); ?>)</span>
 						<?php
+						// Only translated text in the line, the response of SuperFaktura or PHP as it came under it.
 						$explanation = $this->wc_sf->get_log_explanation( $row );
-						if ( $explanation ) {
-							echo '<br><span class="wc-sf-document-errors__explanation">' . wp_kses( $explanation, array( 'a' => array( 'href' => array() ) ) ) . '</span>';
-						}
+						echo '– ' . esc_html( $type ) . ( $explanation ? ': ' . wp_kses( $explanation, array( 'a' => array( 'href' => array() ) ) ) : '' );
 						?>
+						<span class="wc-sf-document-errors__time">(<?php echo esc_html( mysql2date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $row['time'] ) ); ?>)</span>
+						<?php echo wp_kses( $this->wc_sf->technical_response_html( $this->wc_sf->get_log_response( $row ) ), $this->wc_sf->allowed_tags ); ?>
 					</li>
 				<?php endforeach; ?>
 				<?php if ( $data['more'] ) : ?>

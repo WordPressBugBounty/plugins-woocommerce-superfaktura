@@ -233,7 +233,7 @@ msgid "Document created."
 msgstr ""
 
 #: includes/class-wc-sf-settings.php:105
-msgid "Data could not be loaded from SuperFaktura due to the following error:"
+msgid "Data could not be loaded from SuperFaktura."
 msgstr ""
 
 #: includes/class-wc-sf-settings.php:118 includes/class-wc-sf-settings.php:162
@@ -241,11 +241,6 @@ msgstr ""
 msgid "Don't use"
 msgstr ""
 
-#: includes/class-wc-sf-settings.php:121
-msgid ""
-"Payment methods could not be loaded from SuperFaktura due to the following "
-"error:"
-msgstr ""
 
 #: includes/class-wc-sf-settings.php:134
 msgid "Cash"
@@ -311,11 +306,6 @@ msgstr ""
 msgid "Other"
 msgstr ""
 
-#: includes/class-wc-sf-settings.php:165
-msgid ""
-"Shipping methods could not be loaded from SuperFaktura due to the following "
-"error:"
-msgstr ""
 
 #: includes/class-wc-sf-settings.php:178
 msgid "By mail"
@@ -525,7 +515,7 @@ msgid "Per item"
 msgstr ""
 
 #: includes/class-wc-sf-settings.php:374
-msgid "Retail (recommended for eshops)"
+msgid "Retail (for prices with VAT)"
 msgstr ""
 
 #: includes/class-wc-sf-settings.php:378
@@ -2837,10 +2827,8 @@ msgstr ""
 msgid "eFaktúra is not activated for the company in SuperFaktura."
 msgstr ""
 
-#. Translators: %s Problems found by SuperFaktura, separated by semicolons.
 #: includes/class-wc-sf-peppol.php
-#, php-format
-msgid "SuperFaktura found problems in the document: %s"
+msgid "SuperFaktura found problems in the document. Correct them, then send the document again."
 msgstr ""
 
 #: includes/class-wc-sf-peppol.php
@@ -2992,7 +2980,7 @@ msgid "These settings contain an ID that is not in your SuperFaktúra company: %
 msgstr ""
 
 #: includes/class-wc-sf-settings.php
-msgid "Number sequences, logos and bank accounts could not be loaded from SuperFaktúra, so enter their IDs. The error was:"
+msgid "Number sequences, logos and bank accounts could not be loaded from SuperFaktúra, so enter their IDs."
 msgstr ""
 
 #. translators: 1: column title, 2: country code
@@ -3143,16 +3131,14 @@ msgstr ""
 msgid "SuperFaktura has document %s with this order number in a different sequence than the plugin sent. The plugin did not create a new document, so that it is not created twice. Check which order the document belongs to. If it does not belong to this one, create the document manually."
 msgstr ""
 
-#. Translators: %1$s Error of the search, %2$d Minutes.
+#. Translators: %d Minutes.
 #: includes/class-wc-superfaktura.php
 #, php-format
-msgid "The plugin could not check in SuperFaktura whether the failed API call created the document (%1$s). The plugin did not create the document again, so that it is not created twice. It will check again in %2$d minutes."
+msgid "The plugin could not check in SuperFaktura whether the failed API call created the document. The plugin did not create the document again, so that it is not created twice. It will check again in %d minutes."
 msgstr ""
 
-#. Translators: %s Error of the search.
 #: includes/class-wc-superfaktura.php
-#, php-format
-msgid "The plugin could not check in SuperFaktura whether the failed API call created the document (%s). The plugin did not create the document, so that it is not created twice. Check SuperFaktura. If the document is missing, create it manually."
+msgid "The plugin could not check in SuperFaktura whether the failed API call created the document. The plugin did not create the document, so that it is not created twice. Check SuperFaktura. If the document is missing, create it manually."
 msgstr ""
 
 #: includes/class-wc-sf-invoice.php
@@ -3175,4 +3161,107 @@ msgstr ""
 
 #: includes/class-wc-superfaktura.php
 msgid "The connection to SuperFaktura failed while checking the payment. The plugin checks the payment again in 5, 30 and 60 minutes. If the last check fails too, it adds a note to the order."
+msgstr ""
+
+#: includes/class-wc-sf-settings.php
+msgid "Check the total"
+msgstr ""
+
+#: includes/class-wc-sf-settings.php
+msgid "Send an invoice or credit note only when its total in SuperFaktura matches the order total"
+msgstr ""
+
+#: includes/class-wc-sf-settings.php
+msgid "A document sent via Peppol can no longer be changed. When the totals differ, for example by a cent from rounding or because the order changed after the document was created, the plugin does not send the document and adds a note to the order. You send a document that differs only by rounding with the \"Send despite the difference\" link in the order. With prices without VAT, the totals match when you choose the VAT rounding \"Per item\"."
+msgstr ""
+
+#: includes/class-wc-sf-peppol.php
+#, php-format
+msgid "The document total (%1$s) differs from the order (%2$s). If the difference is only rounding, send the document with the \"Send despite the difference\" link. If the order changed after the document was created, check the PDF of the document before sending."
+msgstr ""
+
+#: includes/class-wc-sf-admin.php
+msgid "Send despite the difference"
+msgstr ""
+
+#: includes/class-wc-sf-admin.php
+msgid "Check again"
+msgstr ""
+
+#: includes/class-wc-sf-admin.php
+msgid "The document was not sent via Peppol (eFaktúra), because its total in SuperFaktura differs from the order. The amounts are in the order notes."
+msgstr ""
+
+#: includes/class-wc-superfaktura.php
+msgid "The document total differs from the order, so the document was not sent via Peppol. If the difference is only rounding, send the document with the \"Send despite the difference\" link in the Invoices box of the order. If the order changed after the document was created, check the PDF of the document there before sending. With prices without VAT, the totals match when you choose the VAT rounding \"Per item\" in the plugin settings."
+msgstr ""
+
+#: includes/class-wc-sf-peppol.php
+#, php-format
+msgid "The document total (%1$s) differs from the order (%2$s). If the difference is only rounding, send the document with the \"Send despite the difference\" link in the Invoices box. If the order changed after the document was created, check the PDF of the document there before sending."
+msgstr ""
+
+#: includes/class-wc-sf-settings.php
+msgid "If you enter prices with VAT, choose \"Retail\". If you enter prices without VAT, choose \"Per item\". The invoice total then matches the order total."
+msgstr ""
+
+#: includes/class-wc-sf-settings.php
+msgid "Payment methods could not be loaded from SuperFaktura."
+msgstr ""
+
+#: includes/class-wc-sf-settings.php
+msgid "Shipping methods could not be loaded from SuperFaktura."
+msgstr ""
+
+#: includes/class-wc-superfaktura.php
+msgid "Technical response:"
+msgstr ""
+
+#: includes/class-wc-superfaktura.php
+msgid "SuperFaktura did not give a reason. If the error repeats, contact support and send them the information for support from the Help section of the plugin settings."
+msgstr ""
+
+#: includes/class-wc-sf-peppol.php
+msgid "The request to SuperFaktura failed."
+msgstr ""
+
+#. Translators: %1$s Link to the setting "VAT rounding", %2$s Its choice "Per item", %3$s Link to the setting "Check the total".
+#: includes/class-wc-sf-notices.php
+#, php-format
+msgid "Set \"%1$s\" to \"%2$s\". Then turn on \"%3$s\"."
+msgstr ""
+
+#: includes/class-wc-sf-notices.php
+msgid "The plugin turned off the total check before sending via Peppol. With prices without VAT and your VAT rounding, the invoice total in SuperFaktura often differs from the order total by a cent. The check would then hold correct invoices."
+msgstr ""
+
+#: includes/class-wc-sf-notices.php
+msgid "The plugin turned off the total check before sending via Peppol. WooCommerce rounds tax at subtotal level in your shop (WooCommerce > Settings > Tax > Rounding). The invoice total in SuperFaktura then differs from the order total by a cent for some orders. The check would therefore hold correct invoices."
+msgstr ""
+
+#. Translators: %s Link to the setting "Check the total".
+#: includes/class-wc-sf-notices.php
+#, php-format
+msgid "You can turn on \"%s\" nevertheless. You then send a document whose total differs only by rounding with the \"Send despite the difference\" link in the order."
+msgstr ""
+
+#: includes/class-wc-sf-notices.php
+msgid "The plugin can check before sending via Peppol whether the document total equals the order total. The check is turned off in your shop, so sending via Peppol works as before the update."
+msgstr ""
+
+#. Translators: %s Link to the setting "Check the total".
+#: includes/class-wc-sf-notices.php
+#, php-format
+msgid "Turn on \"%s\" to use the check. The plugin then holds a document whose total differs from the order. If it differs only by rounding, you send it with the \"Send despite the difference\" link in the order."
+msgstr ""
+
+#. Translators: %s Setting name.
+#: includes/class-wc-superfaktura.php
+#, php-format
+msgid "The document was not created or changed. The setting \"%s\" needs a temporary file, and the server did not let the plugin create it. Ask your hosting provider to check the temporary folder, or turn the setting off."
+msgstr ""
+
+#: includes/class-wc-sf-invoice.php
+#: includes/class-wc-superfaktura.php
+msgid "The document was not created, because the order does not store its VAT rates and the current tax rates of the shop do not match its VAT. Issue the document in SuperFaktura manually."
 msgstr ""

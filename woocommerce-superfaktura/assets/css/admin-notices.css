@@ -192,7 +192,6 @@
 	list-style: disc;
 }
 
-.wc-sf-document-errors__time,
-.wc-sf-document-errors__explanation {
+.wc-sf-document-errors__time {
 	color: #646970;
 }

@@ -244,7 +244,8 @@ jQuery(document).ready(function($) {
 			}
 			else {
 				$('span.wc-sf-api-test-fail').show();
-				$('span.wc-sf-api-test-fail-message').text(response).show();
+				// Escaped by the server: a translated explanation and the response of SuperFaktura.
+				$('span.wc-sf-api-test-fail-message').html(response).show();
 			}
 		}).fail(function() {
 			// Rejected request, for example an expired nonce after the page was open for a long time.

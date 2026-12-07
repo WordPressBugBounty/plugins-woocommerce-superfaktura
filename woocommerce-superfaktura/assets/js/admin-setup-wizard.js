@@ -88,7 +88,10 @@
 			} )
 			.then( function ( json ) {
 				if ( ! json || ! json.success ) {
-					throw new Error( ( json && json.data && json.data.message ) || i18n.failed );
+					var failed = new Error( ( json && json.data && json.data.message ) || i18n.failed );
+					// The response of SuperFaktura as it came, shown apart from the translated message.
+					failed.response = ( json && json.data && json.data.response ) || '';
+					throw failed;
 				}
 				return json.data;
 			} );
@@ -105,9 +108,26 @@
 		].join( '|' );
 	}
 
-	function showError( element, message ) {
-		element.textContent = message;
+	function showError( element, message, response ) {
+		setErrorText( element, message, response );
 		element.hidden = ! message;
+	}
+
+	// The translated message, the response of SuperFaktura as it came on its own line under it.
+	function setErrorText( element, message, response ) {
+		element.textContent = message || '';
+		if ( message && response ) {
+			var line = document.createElement( 'span' );
+			var code = document.createElement( 'code' );
+			line.className = 'wc-sf-technical-response';
+			line.style.display = 'block';
+			line.style.color = '#646970';
+			line.style.fontSize = '12px';
+			line.appendChild( document.createTextNode( i18n.response + ' ' ) );
+			code.textContent = response;
+			line.appendChild( code );
+			element.appendChild( line );
+		}
 	}
 
 	function setBusy( button, busy, label ) {
@@ -199,7 +219,7 @@
 			.catch( function ( error ) {
 				state.connected = false;
 				$( '#wc-sf-company-hint' ).hidden = false;
-				showError( $( '#wc-sf-connect-error' ), error.message );
+				showError( $( '#wc-sf-connect-error' ), error.message, error.response );
 			} )
 			.then( function () {
 				state.verifying = false;
@@ -258,11 +278,11 @@
 		select.setAttribute( 'data-initial', saved || '0' );
 	}
 
-	function showCompanyState( loading, error ) {
+	function showCompanyState( loading, error, response ) {
 		$( '#wc-sf-company-loading' ).hidden = ! loading;
 		$( '#wc-sf-docs' ).hidden = loading || !! error || ! state.companyOk;
 		$( '#wc-sf-company-failed' ).hidden = ! error;
-		$( '#wc-sf-company-error' ).textContent = error || '';
+		setErrorText( $( '#wc-sf-company-error' ), error || '', response );
 	}
 
 	function loadCompany( force ) {
@@ -330,7 +350,7 @@
 				state.companyKey = '';
 				state.loadedKey = '';
 				state.loading = false;
-				showCompanyState( false, error.message );
+				showCompanyState( false, error.message, error.response );
 			} )
 			.then( function () {
 				if ( id === state.companyRequest ) {
@@ -789,7 +809,7 @@
 				go( DONE_STEP );
 			} )
 			.catch( function ( error ) {
-				showError( $( '#wc-sf-save-error' ), error.message );
+				showError( $( '#wc-sf-save-error' ), error.message, error.response );
 			} )
 			.then( function () {
 				state.saving = false;

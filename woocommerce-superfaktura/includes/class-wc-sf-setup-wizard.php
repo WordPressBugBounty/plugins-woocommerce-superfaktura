@@ -101,7 +101,7 @@ class WC_SF_Setup_Wizard {
 	 *
 	 * @return bool
 	 */
-	private static function has_credentials() {
+	public static function has_credentials() {
 		return '' !== trim( (string) get_option( 'woocommerce_sf_email', '' ) ) && '' !== trim( (string) get_option( 'woocommerce_sf_apikey', '' ) );
 	}
 
@@ -621,6 +621,7 @@ class WC_SF_Setup_Wizard {
 				'saving'         => __( 'Saving…', 'woocommerce-superfaktura' ),
 				'failed'         => __( 'The request failed. Check your internet connection and try again.', 'woocommerce-superfaktura' ),
 				'expired'        => __( 'The page has been open for too long. Reload it and try again.', 'woocommerce-superfaktura' ),
+				'response'       => __( 'Technical response:', 'woocommerce-superfaktura' ),
 				'chooseCompany'  => __( 'Choose a company', 'woocommerce-superfaktura' ),
 				'verifyNote'     => __( 'Verify the connection to continue.', 'woocommerce-superfaktura' ),
 				'companyNote'    => __( 'Choose a company to continue.', 'woocommerce-superfaktura' ),
@@ -1530,11 +1531,12 @@ class WC_SF_Setup_Wizard {
 	}
 
 	/**
-	 * Error message of the last API request.
+	 * Error of the last API request, for wp_send_json_error(): a translated message and the response of
+	 * SuperFaktura as it came, shown apart.
 	 *
 	 * @param WC_SF_Api $api      API client.
 	 * @param mixed     $response Response with an error, if any.
-	 * @return string
+	 * @return array Keys message and response.
 	 */
 	private function api_error( $api, $response = null ) {
 		$error   = $api->getLastError();
@@ -1544,12 +1546,28 @@ class WC_SF_Setup_Wizard {
 			$message = wp_strip_all_tags( (string) $response->error_message );
 		}
 
-		// SuperFaktúra answers wrong credentials in English on all its versions.
-		if ( '' === $message || false !== stripos( $message, 'Invalid API credentials' ) ) {
-			return __( 'SuperFaktúra did not accept the request. Check the e-mail, the API key, the account country and the Sandbox setting.', 'woocommerce-superfaktura' );
+		$status = (int) ( $error['status'] ?? 0 );
+
+		// Wrong credentials: status 401, or the English message SuperFaktúra answers on all its versions.
+		if ( 401 === $status || false !== stripos( $message, 'Invalid API credentials' ) ) {
+			return array(
+				'message'  => __( 'SuperFaktúra did not accept the request. Check the e-mail, the API key, the account country and the Sandbox setting.', 'woocommerce-superfaktura' ),
+				'response' => '',
+			);
 		}
 
-		return $message;
+		$row         = array(
+			'request_type'     => 'setup_wizard',
+			'response_status'  => $status,
+			'response_message' => $message,
+		);
+		$explanation = wp_strip_all_tags( $this->wc_sf->get_log_explanation( $row ) );
+
+		return array(
+			'message'  => '' !== $explanation ? $explanation : __( 'The request to SuperFaktura failed.', 'woocommerce-superfaktura' ),
+			// Without a message, the status is all SuperFaktura said.
+			'response' => '' !== $message ? $message : ( $status ? (string) $status : '' ),
+		);
 	}
 
 	/**
@@ -1570,7 +1588,7 @@ class WC_SF_Setup_Wizard {
 		$response = $api->getUserCompaniesData( true );
 
 		if ( ! is_object( $response ) || ! empty( $response->error ) || empty( $response->data ) ) {
-			wp_send_json_error( array( 'message' => $this->api_error( $api, $response ) ) );
+			wp_send_json_error( $this->api_error( $api, $response ) );
 		}
 
 		$companies = array();
@@ -1596,7 +1614,7 @@ class WC_SF_Setup_Wizard {
 
 		$sequences = $api->getSequences();
 		if ( ! is_object( $sequences ) || ! empty( $sequences->error ) ) {
-			wp_send_json_error( array( 'message' => $this->api_error( $api, $sequences ) ) );
+			wp_send_json_error( $this->api_error( $api, $sequences ) );
 		}
 
 		$result = array(
@@ -1649,7 +1667,7 @@ class WC_SF_Setup_Wizard {
 		$api       = $this->sf_api( $credentials );
 		$sequences = $api->getSequences();
 		if ( ! is_object( $sequences ) || ! empty( $sequences->error ) ) {
-			wp_send_json_error( array( 'message' => $this->api_error( $api, $sequences ) ) );
+			wp_send_json_error( $this->api_error( $api, $sequences ) );
 		}
 
 		// On a configured site, settings that were never saved and stay at what the plugin does without them are not written.

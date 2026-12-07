@@ -105,7 +105,9 @@ class WC_SF_Admin {
 				}
 
 				if ( isset( $_GET['sf_peppol_send'] ) ) {
-					$result      = $this->wc_sf->peppol->send_document( $order, $document_id );
+					// "Send despite the difference" skips the check only for a document held for its total.
+					$anyway      = isset( $_GET['sf_peppol_anyway'] ) && WC_SF_Peppol::is_total_mismatch( $this->wc_sf->peppol->get_state( $order, $document_id ) );
+					$result      = $this->wc_sf->peppol->send_document( $order, $document_id, 0, $anyway );
 					$result_msg .= 'peppol_send';
 				} else {
 					$result      = $this->wc_sf->peppol->check_status( $order, $document_id );
@@ -167,8 +169,8 @@ class WC_SF_Admin {
      * @param int    $document_id  SuperFaktura ID of the document for a Peppol action, 0 for none.
      * @return string
      */
-    private function document_action_url( $action, $order_id, $force_create = false, $refund_id = 0, $document_id = 0 ) {
-		$args = array( $action => 1 );
+    private function document_action_url( $action, $order_id, $force_create = false, $refund_id = 0, $document_id = 0, $extra_args = array() ) {
+		$args = array_merge( array( $action => 1 ), $extra_args );
 		if ( $force_create ) {
 			$args['force_create'] = 1;
 		}
@@ -289,6 +291,10 @@ class WC_SF_Admin {
 			case 'peppol_not_sent':
 			case 'peppol_unknown_document':
 				echo wp_kses( '<div class="notice notice-error is-dismissible"><p>' . __( 'The document was not sent via Peppol (eFaktúra). The reason is in the order notes.', 'woocommerce-superfaktura' ) . ' ' . $see_api_log . '</p></div>', $this->wc_sf->allowed_tags );
+				break;
+
+			case 'peppol_total_mismatch':
+				echo wp_kses( '<div class="notice notice-error is-dismissible"><p>' . __( 'The document was not sent via Peppol (eFaktúra), because its total in SuperFaktura differs from the order. The amounts are in the order notes.', 'woocommerce-superfaktura' ) . '</p></div>', $this->wc_sf->allowed_tags );
 				break;
 
 			case 'peppol_invoice_first':
@@ -490,15 +496,28 @@ class WC_SF_Admin {
 		}
 
 		$html = '<p class="wc-sf-peppol"><strong>' . esc_html__( 'eFaktúra', 'woocommerce-superfaktura' ) . ':</strong> ' . esc_html( $text );
-		if ( ! empty( $state['message'] ) ) {
-			$html .= '<br><em>' . esc_html( $state['message'] ) . '</em>';
+		// The message of a held document is built now: the saved one may name the links as an older version did.
+		$message = WC_SF_Peppol::is_total_mismatch( $state ) ? $peppol->total_mismatch_message( $order, $state ) : ( $state['message'] ?? '' );
+		if ( '' !== (string) $message ) {
+			$html .= '<br><em>' . esc_html( $message ) . '</em>';
+		}
+		if ( ! empty( $state['response'] ) ) {
+			$html .= $this->wc_sf->technical_response_html( $state['response'] );
 		}
 
 		// A credit note waits for its invoice. A send scheduled again that did not run for two hours can be repeated.
 		$invoice_ready = 'cancel' !== $documents[ $document_id ]['type'] || $peppol->can_follow_invoice( $order ) || null === $peppol->get_state( $order, (int) $order->get_meta( 'wc_sf_internal_regular_id', true ) );
 		$stuck_retry   = null !== $state && 'retry' === $state['status'] && (int) ( $state['sent_at'] ?? 0 ) < time() - 2 * HOUR_IN_SECONDS;
 		if ( $send && $invoice_ready && ( null === $state || WC_SF_Peppol::is_failed( $state ) || $stuck_retry ) ) {
-			$html .= '<br><a href="' . $this->document_action_url( 'sf_peppol_send', $order->get_id(), false, 0, $document_id ) . '" class="sf-prevent-duplicity">' . esc_html__( 'Send via Peppol', 'woocommerce-superfaktura' ) . '</a>';
+			// A document held for its total: the first link compares the totals again and sends only when they match.
+			// With the check turned off since, the link sends without comparing and keeps its general name.
+			$held    = WC_SF_Peppol::is_total_mismatch( $state );
+			$recheck = $held && $peppol->checks_total();
+			$html .= '<br><a href="' . $this->document_action_url( 'sf_peppol_send', $order->get_id(), false, 0, $document_id ) . '" class="sf-prevent-duplicity">' . ( $recheck ? esc_html__( 'Check again', 'woocommerce-superfaktura' ) : esc_html__( 'Send via Peppol', 'woocommerce-superfaktura' ) ) . '</a>';
+			if ( $held ) {
+				// On its own line: the two names do not fit beside each other in the box.
+				$html .= '<br><a href="' . $this->document_action_url( 'sf_peppol_send', $order->get_id(), false, 0, $document_id, array( 'sf_peppol_anyway' => 1 ) ) . '" class="sf-prevent-duplicity">' . esc_html__( 'Send despite the difference', 'woocommerce-superfaktura' ) . '</a>';
+			}
 		} elseif ( null !== $state && ! in_array( $state['status'], array( 'error', 'retry' ), true ) && ! WC_SF_Peppol::is_final( $state ) ) {
 			$html .= '<br><a href="' . $this->document_action_url( 'sf_peppol_check', $order->get_id(), false, 0, $document_id ) . '">' . esc_html__( 'Check status', 'woocommerce-superfaktura' ) . '</a>';
 		}

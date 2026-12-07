@@ -29,14 +29,14 @@ class WC_SuperFaktura {
 	 *
 	 * @var string
 	 */
-	public $version = '1.64.5';
+	public $version = '1.65.1';
 
 	/**
 	 * Database version.
 	 *
 	 * @var string
 	 */
-	public $db_version = '1.2';
+	public $db_version = '1.3';
 
 	/**
 	 * Unique identifier for your plugin.
@@ -367,9 +367,76 @@ class WC_SuperFaktura {
 	 * Fires once activated plugins have loaded.
 	 */
 	public function plugins_loaded() {
-		if ( get_site_option( 'wc_sf_db_version' ) !== $this->db_version ) {
+		// The version is saved per site (update_option), so it is read per site too: on multisite the network
+		// option never existed and the install routine ran on every request.
+		$installed = get_option( 'wc_sf_db_version' );
+		if ( $installed !== $this->db_version ) {
+			if ( version_compare( (string) $installed, '1.3', '<' ) ) {
+				$this->keep_rounding_of_existing_install();
+				$this->peppol_check_off_for_existing_shop();
+			}
 			$this->wc_sf_db_install();
 		}
+	}
+
+
+
+	/**
+	 * Keep VAT rounding "document" on installations from before 1.65.0.
+	 *
+	 * The default for prices without VAT changed to "item" (rounds VAT like WooCommerce). Existing installations
+	 * that never saved the setting keep what they used, only new installations get the new default. An installation
+	 * without API credentials never created a document, so it counts as new.
+	 */
+	private function keep_rounding_of_existing_install() {
+		if ( ! WC_SF_Setup_Wizard::has_credentials() || false !== get_option( 'woocommerce_sf_rounding' ) ) {
+			return;
+		}
+
+		if ( ! $this->prices_include_tax() ) {
+			update_option( 'woocommerce_sf_rounding', 'document' );
+		}
+	}
+
+	/**
+	 * Leave the total check before sending via Peppol off on upgrade to 1.65.0 in a shop that already sends via Peppol.
+	 *
+	 * The check is new in 1.65.0 and holds a document whose total differs from the order. In a running shop, sending
+	 * keeps working as before the upgrade: the check is saved off once and a notice says so and how to turn it on
+	 * (WC_SF_Notices::render_peppol_check_off()). The notice has its own text where the check would hold correct
+	 * invoices: the invoice total in SuperFaktura differs from the order total by a cent for some orders when WooCommerce
+	 * rounds tax at subtotal level (with every VAT rounding of the plugin), and often with prices without VAT and the
+	 * VAT rounding "document" or "item_ext". A saved value of the check is never changed. New installations and shops
+	 * that turn Peppol on later have the check on (the default).
+	 */
+	private function peppol_check_off_for_existing_shop() {
+		if ( ! WC_SF_Setup_Wizard::has_credentials() || 'yes' !== get_option( 'woocommerce_sf_peppol', 'no' ) || false !== get_option( 'woocommerce_sf_peppol_check_total' ) ) {
+			return;
+		}
+
+		// A shop that calculates no tax has no VAT to round, whatever its rounding settings say.
+		$taxes = 'yes' === get_option( 'woocommerce_calc_taxes' );
+
+		// The rounding of WooCommerce comes first: the VAT rounding "item" does not remove its differences.
+		if ( $taxes && 'yes' === get_option( 'woocommerce_tax_round_at_subtotal' ) ) {
+			$reason = WC_SF_Notices::PEPPOL_CHECK_OFF_SUBTOTAL;
+		} elseif ( $taxes && ! $this->prices_include_tax() && in_array( get_option( 'woocommerce_sf_rounding' ), array( 'document', 'item_ext' ), true ) ) {
+			$reason = WC_SF_Notices::PEPPOL_CHECK_OFF_ROUNDING;
+		} else {
+			$reason = WC_SF_Notices::PEPPOL_CHECK_OFF_UPGRADE;
+		}
+
+		update_option( 'woocommerce_sf_peppol_check_total', 'no' );
+		update_option( WC_SF_Notices::PEPPOL_CHECK_OFF_OPTION, $reason, false );
+	}
+
+	/**
+	 * Whether the shop enters prices with VAT (readable before WooCommerce is loaded).
+	 *
+	 * @return bool
+	 */
+	private function prices_include_tax() {
+		return function_exists( 'wc_prices_include_tax' ) ? wc_prices_include_tax() : ( 'yes' === get_option( 'woocommerce_calc_taxes' ) && 'yes' === get_option( 'woocommerce_prices_include_tax' ) );
 	}
 
 
@@ -679,16 +746,6 @@ class WC_SuperFaktura {
 			$minutes = array( 5, 30, 60 );
 			$next    = $minutes[ $attempt ] ?? 0;
 
-			$this->wc_sf_log(
-				array(
-					'order_id'         => $order->get_id(),
-					'request_type'     => 'callback_paid',
-					'response_status'  => 909,
-					'response_message' => sprintf( 'Invoice ID %s could not be checked (%s: %s).', $invoice_id, $error['status'] ?? '', $error['message'] ?? '' ) . ( $next ? sprintf( ' Next check in %d minutes.', $next ) : '' ),
-				)
-			);
-			delete_transient( $throttle );
-
 			// A repeated payment notification does not start a second chain of checks. The check that runs now is
 			// in progress, and Action Scheduler counts it as scheduled, so it is left out: it must schedule the next one.
 			$scheduled = false;
@@ -696,11 +753,32 @@ class WC_SuperFaktura {
 				if ( $pending_attempt === $attempt ) {
 					continue;
 				}
-				$scheduled = $scheduled || as_has_scheduled_action( 'sf_recheck_paid_invoice', array( 'invoice_id' => (string) $invoice_id, 'attempt' => $pending_attempt ), 'woocommerce-superfaktura' );
+				$args = array( 'invoice_id' => (string) $invoice_id, 'attempt' => $pending_attempt );
+				// Older Action Scheduler (before 3.3) has only as_next_scheduled_action, which returns true for a running action.
+				$scheduled = $scheduled || ( function_exists( 'as_has_scheduled_action' ) ? as_has_scheduled_action( 'sf_recheck_paid_invoice', $args, 'woocommerce-superfaktura' ) : false !== as_next_scheduled_action( 'sf_recheck_paid_invoice', $args, 'woocommerce-superfaktura' ) );
 			}
 
+			$plan = '';
+			if ( $next ) {
+				$plan = $scheduled ? ' A check is already scheduled.' : sprintf( ' Next check in %d minutes.', $next );
+			}
+
+			$this->wc_sf_log(
+				array(
+					'order_id'         => $order->get_id(),
+					'request_type'     => 'callback_paid',
+					'response_status'  => 909,
+					'response_message' => sprintf( 'Invoice ID %s could not be checked (%s: %s).', $invoice_id, $error['status'] ?? '', $error['message'] ?? '' ) . $plan,
+				)
+			);
+			delete_transient( $throttle );
+
 			if ( $next && ! $scheduled ) {
-				as_schedule_single_action( time() + $next * MINUTE_IN_SECONDS, 'sf_recheck_paid_invoice', array( 'invoice_id' => (string) $invoice_id, 'attempt' => $attempt + 1 ), 'woocommerce-superfaktura' );
+				// Two notifications at the same moment can both find nothing scheduled. A unique action is added once.
+				// Action Scheduler before 4.0 compares only the hook and group of unique actions, so there the running
+				// check (or a check of another document) would stop this one.
+				$unique = class_exists( 'ActionScheduler_Versions' ) && version_compare( ActionScheduler_Versions::instance()->latest_version(), '4.0.0', '>=' );
+				as_schedule_single_action( time() + $next * MINUTE_IN_SECONDS, 'sf_recheck_paid_invoice', array( 'invoice_id' => (string) $invoice_id, 'attempt' => $attempt + 1 ), 'woocommerce-superfaktura', $unique );
 			} elseif ( ! $next ) {
 				$order->add_order_note( __( 'The plugin could not check in SuperFaktura whether the payment of the document was received. Check the payment in SuperFaktura. If the document is paid, mark the order as paid.', 'woocommerce-superfaktura' ) );
 			}
@@ -820,6 +898,33 @@ class WC_SuperFaktura {
 	 * payments are still paired.
 	 */
 	const PREVIOUS_SECRET_KEY_TTL = 60 * DAY_IN_SECONDS;
+
+	/**
+	 * Log text of a failed request without any reason.
+	 */
+	const LOG_NO_REASON = 'Request failed without further information.';
+
+	/**
+	 * Log text of a response without the document.
+	 */
+	const LOG_NO_INVOICE = 'API response contained no invoice.';
+
+	/**
+	 * Log text of a document that was not created or changed, because its state could not be checked. The
+	 * response of SuperFaktura follows the colon.
+	 */
+	const LOG_CHECK_FAILED_PATTERN = '/^(?:Document|Items of document|Proforma invoice) \S+ could not be (?:loaded|deleted): (.*)$/s';
+
+	/**
+	 * Log text of an invoice of a paid proforma invoice that could not be attached. The response follows the colon.
+	 */
+	const LOG_ATTACH_FAILED_PATTERN = '/^Invoice \S+ issued from the paid proforma invoice could not be loaded: (.*)$/s';
+
+	/**
+	 * Log text of a lock file of the setting Prevent document duplicity that could not be created. The error of PHP
+	 * follows the colon.
+	 */
+	const LOG_LOCK_FAILED_PATTERN = '/^Lock file .+ of setting Prevent document duplicity could not be created: (.*)$/s';
 
 	/**
 	 * Keep the previous Secret Key valid for a while after it is changed.
@@ -1046,8 +1151,8 @@ class WC_SuperFaktura {
 			}
 
 			if ( is_wp_error( $search_error ) ) {
-				// Translators: %1$s Error of the search, %2$d Minutes.
-				$order->add_order_note( sprintf( __( 'The plugin could not check in SuperFaktura whether the failed API call created the document (%1$s). The plugin did not create the document again, so that it is not created twice. It will check again in %2$d minutes.', 'woocommerce-superfaktura' ), $search_error->get_error_message(), $mins_to_next_attempt ) );
+				// Translators: %d Minutes.
+				$order->add_order_note( sprintf( __( 'The plugin could not check in SuperFaktura whether the failed API call created the document. The plugin did not create the document again, so that it is not created twice. It will check again in %d minutes.', 'woocommerce-superfaktura' ), $mins_to_next_attempt ) . $this->technical_response_html( $search_error->get_error_message() ) );
 			} else {
 				switch ( $type ) {
 					case 'proforma':
@@ -1084,11 +1189,11 @@ class WC_SuperFaktura {
 			$order->save_meta_data();
 
 			if ( is_wp_error( $search_error ) ) {
-				// Translators: %s Error of the search.
-				$note = sprintf( __( 'The plugin could not check in SuperFaktura whether the failed API call created the document (%s). The plugin did not create the document, so that it is not created twice. Check SuperFaktura. If the document is missing, create it manually.', 'woocommerce-superfaktura' ), $search_error->get_error_message() );
-				$order->add_order_note( $note );
+				$note     = __( 'The plugin could not check in SuperFaktura whether the failed API call created the document. The plugin did not create the document, so that it is not created twice. Check SuperFaktura. If the document is missing, create it manually.', 'woocommerce-superfaktura' );
+				$response = $this->technical_response_html( $search_error->get_error_message() );
+				$order->add_order_note( $note . $response );
 				// Translators: %s Order number.
-				$this->save_admin_notice( '<a href="' . esc_url( $order->get_edit_order_url() ) . '">' . esc_html( sprintf( __( 'Order #%s', 'woocommerce-superfaktura' ), $order->get_order_number() ) ) . '</a>: ' . esc_html( $note ), 'error' );
+				$this->save_admin_notice( '<a href="' . esc_url( $order->get_edit_order_url() ) . '">' . esc_html( sprintf( __( 'Order #%s', 'woocommerce-superfaktura' ), $order->get_order_number() ) ) . '</a>: ' . esc_html( $note ) . $response, 'error' );
 				return;
 			}
 
@@ -1382,7 +1487,8 @@ class WC_SuperFaktura {
 	 *
 	 * @param WC_SF_Api $api      API client that made the search.
 	 * @param mixed     $response Response of the search.
-	 * @return string Status and message, such as 501: cURL error 28: Operation timed out.
+	 * @return string Status and message, such as 501: cURL error 28: Operation timed out; only the status, or an
+	 *                empty string, when SuperFaktura gave no message.
 	 */
 	private function search_error_message( $api, $response ) {
 		$error   = $api->getLastError();
@@ -1398,7 +1504,8 @@ class WC_SuperFaktura {
 			$message = wp_json_encode( $message );
 		}
 		if ( '' === (string) $message ) {
-			$message = 'Unexpected response.';
+			// Nothing came from SuperFaktura but the status, if any.
+			return (string) $status;
 		}
 
 		return '' === (string) $status ? (string) $message : $status . ': ' . $message;
@@ -1880,12 +1987,28 @@ class WC_SuperFaktura {
 			);
 		} elseif ( 0 === strpos( $request_type, 'peppol_' ) && false !== strpos( $message, 'peppol.precheck_failed' ) ) {
 			$explanation = __( 'SuperFaktura found problems that prevent sending the document via Peppol. Correct them, then send the document again from the Invoices box of the order.', 'woocommerce-superfaktura' );
+		} elseif ( 'peppol_send' === $request_type && WC_SF_Peppol::LOG_STATUS_TOTAL_MISMATCH === $status ) {
+			$explanation = __( 'The document total differs from the order, so the document was not sent via Peppol. If the difference is only rounding, send the document with the "Send despite the difference" link in the Invoices box of the order. If the order changed after the document was created, check the PDF of the document there before sending. With prices without VAT, the totals match when you choose the VAT rounding "Per item" in the plugin settings.', 'woocommerce-superfaktura' );
 		} elseif ( 'peppol_status' === $request_type && WC_SF_Peppol::LOG_STATUS_FAILED === $status ) {
 			$explanation = __( 'The document did not reach the customer via Peppol. Check the customer details with the customer and agree how to deliver the document.', 'woocommerce-superfaktura' );
+		} elseif ( WC_SF_Invoice::LOG_STATUS_NO_TAX_PERCENT === $status ) {
+			$explanation = __( 'The document was not created, because the order does not store its VAT rates and the current tax rates of the shop do not match its VAT. Issue the document in SuperFaktura manually.', 'woocommerce-superfaktura' );
 		} elseif ( 401 === $status ) {
 			$explanation = __( 'Check the API email, API key and Company ID in the plugin settings, or use the Test API connection button.', 'woocommerce-superfaktura' );
 		} elseif ( 0 === strpos( $message, 'cURL error' ) ) {
 			$explanation = __( 'The server could not connect to SuperFaktura. If this happens often, contact your hosting provider.', 'woocommerce-superfaktura' );
+		} elseif ( preg_match( self::LOG_CHECK_FAILED_PATTERN, $message ) ) {
+			$explanation = __( 'The document was not created or changed, because the plugin could not check its current state in SuperFaktura. Try again later.', 'woocommerce-superfaktura' );
+		} elseif ( preg_match( self::LOG_ATTACH_FAILED_PATTERN, $message ) ) {
+			$explanation = __( 'The invoice SuperFaktura issued from the paid proforma invoice could not be attached to the order. Try again later.', 'woocommerce-superfaktura' );
+		} elseif ( preg_match( self::LOG_LOCK_FAILED_PATTERN, $message ) ) {
+			$explanation = sprintf(
+				// Translators: %s Setting name.
+				__( 'The document was not created or changed. The setting "%s" needs a temporary file, and the server did not let the plugin create it. Ask your hosting provider to check the temporary folder, or turn the setting off.', 'woocommerce-superfaktura' ),
+				__( 'Prevent document duplicity', 'woocommerce-superfaktura' )
+			);
+		} elseif ( $this->is_log_without_reason( $row ) ) {
+			$explanation = __( 'SuperFaktura did not give a reason. If the error repeats, contact support and send them the information for support from the Help section of the plugin settings.', 'woocommerce-superfaktura' );
 		} elseif ( $this->is_concurrency_message( $message ) ) {
 			$explanation = sprintf(
 				// Translators: %s Setting name.
@@ -1905,6 +2028,87 @@ class WC_SuperFaktura {
 		$explanation = apply_filters( 'sf_log_explanation', $explanation, $row );
 
 		return is_string( $explanation ) ? $explanation : '';
+	}
+
+
+
+	/**
+	 * The response of SuperFaktura, or of PHP or the connection, in a log entry, without the plugin's own text.
+	 *
+	 * The plugin writes its own log texts in English. They stay in the API log, the admin pages show the
+	 * explanation instead.
+	 *
+	 * @param array $row Log row with request_type, response_status and response_message.
+	 * @return string Response as it came, or an empty string when the entry has only the plugin's own text.
+	 */
+	public function get_log_response( $row ) {
+		$request_type = isset( $row['request_type'] ) ? (string) $row['request_type'] : '';
+		$status       = isset( $row['response_status'] ) ? (int) $row['response_status'] : 0;
+		$message      = isset( $row['response_message'] ) ? (string) $row['response_message'] : '';
+
+		// A document not delivered via Peppol: the plugin's own text with the failure code of SuperFaktura, which says
+		// why the document did not arrive.
+		if ( 'peppol_status' === $request_type && WC_SF_Peppol::LOG_STATUS_FAILED === $status ) {
+			return preg_match( '/failure code: ([^\s,]+)/', $message, $match ) && '-' !== $match[1] ? $match[1] : '';
+		}
+
+		$own = WC_SF_Peppol::LOG_STATUS_TOTAL_MISMATCH === $status
+			|| WC_SF_Invoice::LOG_STATUS_NO_TAX_PERCENT === $status
+			|| $this->is_log_without_reason( $row )
+			|| $this->is_concurrency_message( $message );
+		if ( $own ) {
+			return '';
+		}
+
+		// The plugin's own text, then the response.
+		foreach ( array( self::LOG_CHECK_FAILED_PATTERN, self::LOG_ATTACH_FAILED_PATTERN, self::LOG_LOCK_FAILED_PATTERN ) as $pattern ) {
+			if ( preg_match( $pattern, $message, $match ) ) {
+				$message = $match[1];
+				break;
+			}
+		}
+
+		return $message;
+	}
+
+
+
+	/**
+	 * Whether a log entry has only the plugin's own text, that the request failed without a reason.
+	 *
+	 * @param array $row Log row with request_type and response_message.
+	 * @return bool
+	 */
+	private function is_log_without_reason( $row ) {
+		$message = isset( $row['response_message'] ) ? (string) $row['response_message'] : '';
+		$peppol  = 0 === strpos( (string) ( $row['request_type'] ?? '' ), 'peppol_' );
+
+		foreach ( array( self::LOG_NO_REASON, self::LOG_NO_INVOICE, WC_SF_Peppol::UNEXPECTED_RESPONSE ) as $text ) {
+			// Peppol entries start with the document number, which may contain spaces.
+			if ( $text === $message || ( $peppol && strlen( $message ) > strlen( $text ) + 2 && ': ' . $text === substr( $message, -strlen( $text ) - 2 ) ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+
+
+	/**
+	 * A response of SuperFaktura or another service, shown as it came, apart from the plugin's own text.
+	 *
+	 * @param string $response Response.
+	 * @return string HTML, or an empty string for an empty response.
+	 */
+	public function technical_response_html( $response ) {
+		// Exceptions end with the file and line, which say nothing to the shop.
+		$response = trim( preg_replace( '/ in \S+:\d+$/', '', wp_strip_all_tags( (string) $response ) ) );
+		if ( '' === $response ) {
+			return '';
+		}
+
+		return '<span class="wc-sf-technical-response" style="display: block; color: #646970; font-size: 12px;">' . esc_html__( 'Technical response:', 'woocommerce-superfaktura' ) . ' <code>' . esc_html( $response ) . '</code></span>';
 	}
 
 
@@ -2555,7 +2759,7 @@ class WC_SuperFaktura {
 					array(
 						'request_type'     => 'eu_vat_number',
 						'response_status'  => 911,
-						'response_message' => $this->exceptionHandling($e),
+						'response_message' => $e->getMessage(),
 					)
 				);
 
@@ -3601,8 +3805,21 @@ class WC_SuperFaktura {
 		$result = $api->getSequences();
 
 		if ( empty( $result ) ) {
-			$error = $api->getLastError();
-			echo wp_kses( $error['message'], $this->allowed_tags );
+			// Translated explanation, the response of SuperFaktura as it came under it. The script shows it as HTML.
+			$error       = $api->getLastError();
+			$row         = array(
+				'request_type'     => 'api_test',
+				'response_status'  => (int) ( $error['status'] ?? 0 ),
+				'response_message' => (string) ( $error['message'] ?? '' ),
+			);
+			// The explanation of wrong credentials points to this button.
+			$explanation = 401 === $row['response_status'] ? __( 'SuperFaktúra did not accept the request. Check the e-mail, the API key, the account country and the Sandbox setting.', 'woocommerce-superfaktura' ) : $this->get_log_explanation( $row );
+			$output      = ( $explanation ? esc_html( wp_strip_all_tags( $explanation ) ) : '' ) . $this->technical_response_html( $this->get_log_response( $row ) );
+			if ( '' === $output ) {
+				// E.g. a successful status without the expected answer.
+				$output = esc_html__( 'The request to SuperFaktura failed.', 'woocommerce-superfaktura' );
+			}
+			echo wp_kses( $output, $this->allowed_tags );
 		} else {
 			echo 'OK';
 		}

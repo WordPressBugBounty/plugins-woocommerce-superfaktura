@@ -227,19 +227,14 @@ msgid "Document created."
 msgstr "Dokument bol vytvorený."
 
 #: includes/class-wc-sf-settings.php:105
-msgid "Data could not be loaded from SuperFaktura due to the following error:"
-msgstr "Údaje sa zo SuperFaktúry nepodarilo načítať. Chyba:"
+msgid "Data could not be loaded from SuperFaktura."
+msgstr "Údaje sa zo SuperFaktúry nepodarilo načítať."
 
 #: includes/class-wc-sf-settings.php:118 includes/class-wc-sf-settings.php:162
 #: includes/class-wc-sf-settings.php:1119
 msgid "Don't use"
 msgstr "Nepoužiť"
 
-#: includes/class-wc-sf-settings.php:121
-msgid ""
-"Payment methods could not be loaded from SuperFaktura due to the following "
-"error:"
-msgstr "Spôsoby platby sa zo SuperFaktúry nepodarilo načítať. Chyba:"
 
 #: includes/class-wc-sf-settings.php:134
 msgid "Cash"
@@ -305,11 +300,6 @@ msgstr "Vzájomný zápočet"
 msgid "Other"
 msgstr "Iné"
 
-#: includes/class-wc-sf-settings.php:165
-msgid ""
-"Shipping methods could not be loaded from SuperFaktura due to the following "
-"error:"
-msgstr "Spôsoby dopravy sa zo SuperFaktúry nepodarilo načítať. Chyba:"
 
 #: includes/class-wc-sf-settings.php:178
 msgid "By mail"
@@ -521,8 +511,8 @@ msgid "Per item"
 msgstr "Po položkách"
 
 #: includes/class-wc-sf-settings.php:374
-msgid "Retail (recommended for eshops)"
-msgstr "Maloobchod (odporúčaný pre e-shopy)"
+msgid "Retail (for prices with VAT)"
+msgstr "Maloobchod (pre ceny s DPH)"
 
 #: includes/class-wc-sf-settings.php:378
 msgid "Rounding for cash on delivery orders"
@@ -2956,11 +2946,9 @@ msgstr "eFaktúra, %1$s: %2$s."
 msgid "eFaktúra is not activated for the company in SuperFaktura."
 msgstr "Firma v SuperFaktúre nemá aktivovanú eFaktúru."
 
-#. Translators: %s Problems found by SuperFaktura, separated by semicolons.
 #: includes/class-wc-sf-peppol.php
-#, php-format
-msgid "SuperFaktura found problems in the document: %s"
-msgstr "SuperFaktúra našla v doklade problémy: %s"
+msgid "SuperFaktura found problems in the document. Correct them, then send the document again."
+msgstr "SuperFaktúra našla v doklade problémy. Opravte ich a doklad odošlite znova."
 
 #: includes/class-wc-sf-peppol.php
 msgid "SuperFaktura did not answer."
@@ -3116,8 +3104,8 @@ msgid "These settings contain an ID that is not in your SuperFaktúra company: %
 msgstr "Tieto nastavenia obsahujú ID, ktoré vo vašej firme v SuperFaktúre nie je: %s. Vyberte položku zo zoznamu. Pri číselníku SuperFaktúra očísluje doklad podľa predvoleného číselníka."
 
 #: includes/class-wc-sf-settings.php
-msgid "Number sequences, logos and bank accounts could not be loaded from SuperFaktúra, so enter their IDs. The error was:"
-msgstr "Číselníky, logá a bankové účty sa nepodarilo načítať zo SuperFaktúry, preto zadajte ich ID. Chyba:"
+msgid "Number sequences, logos and bank accounts could not be loaded from SuperFaktúra, so enter their IDs."
+msgstr "Číselníky, logá a bankové účty sa nepodarilo načítať zo SuperFaktúry, preto zadajte ich ID."
 
 #. translators: 1: column title, 2: country code
 #: includes/class-wc-sf-settings.php
@@ -3267,17 +3255,15 @@ msgstr "Pri stave objednávky %s"
 msgid "SuperFaktura has document %s with this order number in a different sequence than the plugin sent. The plugin did not create a new document, so that it is not created twice. Check which order the document belongs to. If it does not belong to this one, create the document manually."
 msgstr "V SuperFaktúre je doklad %s s číslom tejto objednávky v inom číselníku, než aký poslal plugin. Plugin nový doklad nevytvoril, aby nevznikol dvakrát. Skontrolujte, ku ktorej objednávke doklad patrí. Ak k tejto nepatrí, vytvorte doklad ručne."
 
-#. Translators: %1$s Error of the search, %2$d Minutes.
+#. Translators: %d Minutes.
 #: includes/class-wc-superfaktura.php
 #, php-format
-msgid "The plugin could not check in SuperFaktura whether the failed API call created the document (%1$s). The plugin did not create the document again, so that it is not created twice. It will check again in %2$d minutes."
-msgstr "Plugin nevedel v SuperFaktúre overiť, či neúspešné API volanie vytvorilo doklad (%1$s). Plugin doklad znova nevytvoril, aby nevznikol dvakrát. Overenie zopakuje o %2$d minút."
+msgid "The plugin could not check in SuperFaktura whether the failed API call created the document. The plugin did not create the document again, so that it is not created twice. It will check again in %d minutes."
+msgstr "Plugin nevedel v SuperFaktúre overiť, či neúspešné API volanie vytvorilo doklad. Plugin doklad znova nevytvoril, aby nevznikol dvakrát. Overenie zopakuje o %d minút."
 
-#. Translators: %s Error of the search.
 #: includes/class-wc-superfaktura.php
-#, php-format
-msgid "The plugin could not check in SuperFaktura whether the failed API call created the document (%s). The plugin did not create the document, so that it is not created twice. Check SuperFaktura. If the document is missing, create it manually."
-msgstr "Plugin nevedel v SuperFaktúre overiť, či neúspešné API volanie vytvorilo doklad (%s). Plugin doklad nevytvoril, aby nevznikol dvakrát. Skontrolujte SuperFaktúru. Ak doklad chýba, vytvorte ho ručne."
+msgid "The plugin could not check in SuperFaktura whether the failed API call created the document. The plugin did not create the document, so that it is not created twice. Check SuperFaktura. If the document is missing, create it manually."
+msgstr "Plugin nevedel v SuperFaktúre overiť, či neúspešné API volanie vytvorilo doklad. Plugin doklad nevytvoril, aby nevznikol dvakrát. Skontrolujte SuperFaktúru. Ak doklad chýba, vytvorte ho ručne."
 
 #: includes/class-wc-sf-invoice.php
 msgid "The previous attempt to create the document failed. A retry is scheduled. It first checks in SuperFaktura whether the document was created and creates it only if it was not. Wait for the retry."
@@ -3300,3 +3286,106 @@ msgstr "Plugin nevedel v SuperFaktúre overiť, či prišla platba dokladu. Skon
 #: includes/class-wc-superfaktura.php
 msgid "The connection to SuperFaktura failed while checking the payment. The plugin checks the payment again in 5, 30 and 60 minutes. If the last check fails too, it adds a note to the order."
 msgstr "Pri kontrole platby zlyhalo spojenie so SuperFaktúrou. Plugin platbu skontroluje znova o 5, 30 a 60 minút. Ak zlyhá aj posledná kontrola, pridá k objednávke poznámku."
+
+#: includes/class-wc-sf-settings.php
+msgid "Check the total"
+msgstr "Kontrola súčtu"
+
+#: includes/class-wc-sf-settings.php
+msgid "Send an invoice or credit note only when its total in SuperFaktura matches the order total"
+msgstr "Faktúru alebo dobropis odoslať, len keď sa súčet dokladu v SuperFaktúre zhoduje s objednávkou"
+
+#: includes/class-wc-sf-settings.php
+msgid "A document sent via Peppol can no longer be changed. When the totals differ, for example by a cent from rounding or because the order changed after the document was created, the plugin does not send the document and adds a note to the order. You send a document that differs only by rounding with the \"Send despite the difference\" link in the order. With prices without VAT, the totals match when you choose the VAT rounding \"Per item\"."
+msgstr "Doklad odoslaný cez Peppol sa už nedá zmeniť. Keď sa súčty líšia, napríklad o cent zo zaokrúhlenia alebo preto, že sa objednávka zmenila po vytvorení dokladu, plugin doklad neodošle a pridá poznámku do objednávky. Doklad, ktorý sa líši len zaokrúhlením, odošlete odkazom „Odoslať napriek rozdielu“ v objednávke. Pri cenách bez DPH sa súčty zhodujú, keď zvolíte zaokrúhľovanie DPH „Po položkách“."
+
+#: includes/class-wc-sf-peppol.php
+#, php-format
+msgid "The document total (%1$s) differs from the order (%2$s). If the difference is only rounding, send the document with the \"Send despite the difference\" link. If the order changed after the document was created, check the PDF of the document before sending."
+msgstr "Súčet dokladu (%1$s) sa líši od objednávky (%2$s). Ak ide len o rozdiel zo zaokrúhlenia, odošlite doklad odkazom „Odoslať napriek rozdielu“. Ak sa objednávka po vytvorení dokladu zmenila, pred odoslaním overte doklad v PDF."
+
+#: includes/class-wc-sf-admin.php
+msgid "Send despite the difference"
+msgstr "Odoslať napriek rozdielu"
+
+#: includes/class-wc-sf-admin.php
+msgid "Check again"
+msgstr "Skontrolovať znova"
+
+#: includes/class-wc-sf-admin.php
+msgid "The document was not sent via Peppol (eFaktúra), because its total in SuperFaktura differs from the order. The amounts are in the order notes."
+msgstr "Doklad nebol odoslaný cez Peppol (eFaktúra), lebo jeho súčet v SuperFaktúre sa líši od objednávky. Sumy sú v poznámkach objednávky."
+
+#: includes/class-wc-superfaktura.php
+msgid "The document total differs from the order, so the document was not sent via Peppol. If the difference is only rounding, send the document with the \"Send despite the difference\" link in the Invoices box of the order. If the order changed after the document was created, check the PDF of the document there before sending. With prices without VAT, the totals match when you choose the VAT rounding \"Per item\" in the plugin settings."
+msgstr "Súčet dokladu sa líši od objednávky, preto plugin doklad neodoslal cez Peppol. Ak ide len o rozdiel zo zaokrúhlenia, odošlite doklad odkazom „Odoslať napriek rozdielu“ v boxe Faktúry v objednávke. Ak sa objednávka po vytvorení dokladu zmenila, pred odoslaním tam overte doklad v PDF. Pri cenách bez DPH sa súčty zhodujú, keď v nastaveniach pluginu zvolíte zaokrúhľovanie DPH „Po položkách“."
+
+#: includes/class-wc-sf-peppol.php
+#, php-format
+msgid "The document total (%1$s) differs from the order (%2$s). If the difference is only rounding, send the document with the \"Send despite the difference\" link in the Invoices box. If the order changed after the document was created, check the PDF of the document there before sending."
+msgstr "Súčet dokladu (%1$s) sa líši od objednávky (%2$s). Ak ide len o rozdiel zo zaokrúhlenia, odošlite doklad odkazom „Odoslať napriek rozdielu“ v boxe Faktúry. Ak sa objednávka po vytvorení dokladu zmenila, pred odoslaním tam overte doklad v PDF."
+
+#: includes/class-wc-sf-settings.php
+msgid "If you enter prices with VAT, choose \"Retail\". If you enter prices without VAT, choose \"Per item\". The invoice total then matches the order total."
+msgstr "Ak zadávate ceny s DPH, zvoľte „Maloobchod“. Ak zadávate ceny bez DPH, zvoľte „Po položkách“. Súčet faktúry sa potom zhoduje so súčtom objednávky."
+
+#: includes/class-wc-sf-settings.php
+msgid "Payment methods could not be loaded from SuperFaktura."
+msgstr "Spôsoby úhrady sa zo SuperFaktúry nepodarilo načítať."
+
+#: includes/class-wc-sf-settings.php
+msgid "Shipping methods could not be loaded from SuperFaktura."
+msgstr "Spôsoby dopravy sa zo SuperFaktúry nepodarilo načítať."
+
+#: includes/class-wc-superfaktura.php
+msgid "Technical response:"
+msgstr "Technická odpoveď:"
+
+#: includes/class-wc-superfaktura.php
+msgid "SuperFaktura did not give a reason. If the error repeats, contact support and send them the information for support from the Help section of the plugin settings."
+msgstr "SuperFaktúra neuviedla dôvod. Ak sa chyba opakuje, napíšte podpore a pošlite jej údaje pre podporu z časti Pomoc v nastaveniach pluginu."
+
+#: includes/class-wc-sf-peppol.php
+msgid "The request to SuperFaktura failed."
+msgstr "Požiadavka do SuperFaktúry zlyhala."
+
+#. Translators: %1$s Link to the setting "VAT rounding", %2$s Its choice "Per item", %3$s Link to the setting "Check the total".
+#: includes/class-wc-sf-notices.php
+#, php-format
+msgid "Set \"%1$s\" to \"%2$s\". Then turn on \"%3$s\"."
+msgstr "Nastavte „%1$s“ na „%2$s“. Potom zapnite „%3$s“."
+
+#: includes/class-wc-sf-notices.php
+msgid "The plugin turned off the total check before sending via Peppol. With prices without VAT and your VAT rounding, the invoice total in SuperFaktura often differs from the order total by a cent. The check would then hold correct invoices."
+msgstr "Plugin vypol kontrolu súčtu pred odoslaním cez Peppol. Pri cenách bez DPH a vašom spôsobe zaokrúhľovania DPH sa súčet faktúry v SuperFaktúre často líši od súčtu objednávky o cent. Kontrola by potom zadržala aj správne faktúry."
+
+#: includes/class-wc-sf-notices.php
+msgid "The plugin turned off the total check before sending via Peppol. WooCommerce rounds tax at subtotal level in your shop (WooCommerce > Settings > Tax > Rounding). The invoice total in SuperFaktura then differs from the order total by a cent for some orders. The check would therefore hold correct invoices."
+msgstr "Plugin vypol kontrolu súčtu pred odoslaním cez Peppol. WooCommerce vo vašom obchode zaokrúhľuje daň pri medzisúčte (WooCommerce → Nastavenia → Daň → Zaokrúhľovanie). Súčet faktúry v SuperFaktúre sa potom pri niektorých objednávkach líši od súčtu objednávky o cent. Kontrola by preto zadržala aj správne faktúry."
+
+#. Translators: %s Link to the setting "Check the total".
+#: includes/class-wc-sf-notices.php
+#, php-format
+msgid "You can turn on \"%s\" nevertheless. You then send a document whose total differs only by rounding with the \"Send despite the difference\" link in the order."
+msgstr "Nastavenie „%s“ môžete napriek tomu zapnúť. Doklad, ktorého súčet sa líši len zaokrúhlením, potom odošlete odkazom „Odoslať napriek rozdielu“ v objednávke."
+
+#: includes/class-wc-sf-notices.php
+msgid "The plugin can check before sending via Peppol whether the document total equals the order total. The check is turned off in your shop, so sending via Peppol works as before the update."
+msgstr "Plugin vie pred odoslaním cez Peppol skontrolovať, či sa súčet dokladu zhoduje so súčtom objednávky. Vo vašom obchode je kontrola vypnutá, takže odosielanie cez Peppol funguje ako pred aktualizáciou."
+
+#. Translators: %s Link to the setting "Check the total".
+#: includes/class-wc-sf-notices.php
+#, php-format
+msgid "Turn on \"%s\" to use the check. The plugin then holds a document whose total differs from the order. If it differs only by rounding, you send it with the \"Send despite the difference\" link in the order."
+msgstr "Ak chcete kontrolu používať, zapnite nastavenie „%s“. Plugin potom zadrží doklad, ktorého súčet sa líši od objednávky. Ak sa líši len zaokrúhlením, odošlete ho odkazom „Odoslať napriek rozdielu“ v objednávke."
+
+#. Translators: %s Setting name.
+#: includes/class-wc-superfaktura.php
+#, php-format
+msgid "The document was not created or changed. The setting \"%s\" needs a temporary file, and the server did not let the plugin create it. Ask your hosting provider to check the temporary folder, or turn the setting off."
+msgstr "Doklad sa nevytvoril ani nezmenil. Nastavenie „%s“ potrebuje dočasný súbor a server ho pluginu nedovolil vytvoriť. Požiadajte poskytovateľa hostingu o kontrolu dočasného priečinka alebo nastavenie vypnite."
+
+#: includes/class-wc-sf-invoice.php
+#: includes/class-wc-superfaktura.php
+msgid "The document was not created, because the order does not store its VAT rates and the current tax rates of the shop do not match its VAT. Issue the document in SuperFaktura manually."
+msgstr "Doklad sa nevytvoril, pretože objednávka nemá uložené sadzby DPH a súčasné sadzby DPH v nastaveniach obchodu nezodpovedajú jej DPH. Vystavte doklad v SuperFaktúre ručne."

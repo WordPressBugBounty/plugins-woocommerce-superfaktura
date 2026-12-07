@@ -705,7 +705,8 @@ class WC_SF_Bulk {
 				$peppol     = $this->wc_sf->peppol;
 				$state      = $invoice_id ? $peppol->get_state( $order, $invoice_id ) : null;
 				if ( $invoice_id && ! in_array( $order->get_status(), $this->skipped_statuses, true ) && $peppol->should_send( $order, 'regular' ) && ( ! $peppol->is_locked( $order, $invoice_id ) || 'retry' === ( $state['status'] ?? '' ) ) ) {
-					$requests += 2 + count( WC_SF_Invoice::get_refund_credit_notes( $order ) ) + ( '' !== (string) $order->get_meta( 'wc_sf_internal_cancel_id', true ) ? 1 : 0 );
+					$documents = 1 + count( WC_SF_Invoice::get_refund_credit_notes( $order ) ) + ( '' !== (string) $order->get_meta( 'wc_sf_internal_cancel_id', true ) ? 1 : 0 );
+					$requests += 1 + $documents * $peppol->requests_per_send();
 				}
 				continue;
 			}
@@ -757,15 +758,17 @@ class WC_SF_Bulk {
 			return 0;
 		}
 
-		if ( $invoice_id && null !== $peppol->get_state( $order, $invoice_id ) ) {
+		// A document held for its total is sent like one not sent yet.
+		if ( $invoice_id && ! WC_SF_Peppol::sends_automatically( $peppol->get_state( $order, $invoice_id ) ) ) {
 			return 0;
 		}
 
-		$requests = 1;
+		$per_send = $peppol->requests_per_send();
+		$requests = $per_send;
 		if ( $peppol->should_send( $order, 'cancel' ) ) {
 			foreach ( $peppol->get_documents( $order ) as $document_id => $document ) {
-				if ( 'cancel' === $document['type'] && null === $peppol->get_state( $order, $document_id ) ) {
-					$requests++;
+				if ( 'cancel' === $document['type'] && WC_SF_Peppol::sends_automatically( $peppol->get_state( $order, $document_id ) ) ) {
+					$requests += $per_send;
 				}
 			}
 		}
@@ -790,17 +793,18 @@ class WC_SF_Bulk {
 
 		$peppol    = $this->wc_sf->peppol;
 		$cancel_id = (int) $order->get_meta( 'wc_sf_internal_cancel_id', true );
-		if ( ! $cancel_id || ! $peppol->enabled() || ! $peppol->should_send( $order, 'cancel' ) || null !== $peppol->get_state( $order, $cancel_id ) ) {
+		if ( ! $cancel_id || ! $peppol->enabled() || ! $peppol->should_send( $order, 'cancel' ) || ! WC_SF_Peppol::sends_automatically( $peppol->get_state( $order, $cancel_id ) ) ) {
 			return 0;
 		}
 
 		// The credit note takes an unsent invoice along, follows a sent one, and waits after a failed one.
 		$invoice_id = (int) $order->get_meta( 'wc_sf_internal_regular_id', true );
-		if ( $invoice_id && null === $peppol->get_state( $order, $invoice_id ) ) {
-			return $peppol->should_send( $order, 'regular' ) ? 2 : 1;
+		$per_send   = $peppol->requests_per_send();
+		if ( $invoice_id && WC_SF_Peppol::sends_automatically( $peppol->get_state( $order, $invoice_id ) ) ) {
+			return ( $peppol->should_send( $order, 'regular' ) ? 2 : 1 ) * $per_send;
 		}
 
-		return $peppol->can_follow_invoice( $order ) ? 1 : 0;
+		return $peppol->can_follow_invoice( $order ) ? $per_send : 0;
 	}
 
 	/**

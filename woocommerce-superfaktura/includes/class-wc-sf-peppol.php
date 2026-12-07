@@ -50,6 +50,21 @@ class WC_SF_Peppol {
 	const LOG_STATUS_FAILED = 920;
 
 	/**
+	 * Plugin log status of a document not sent because its total differs from the order.
+	 */
+	const LOG_STATUS_TOTAL_MISMATCH = 921;
+
+	/**
+	 * Text of a successful answer without the expected data, for the API log.
+	 */
+	const UNEXPECTED_RESPONSE = 'Unexpected response.';
+
+	/**
+	 * Error code in the Peppol state of a document not sent because its total differs from the order.
+	 */
+	const TOTAL_MISMATCH = 'total_mismatch';
+
+	/**
 	 * Value of the "When to send eFaktúra" setting that sends the invoice as soon as it is created, instead of at an order
 	 * status.
 	 * Stored in the same option as the order status, so a custom order status with this slug could not be chosen.
@@ -82,6 +97,13 @@ class WC_SF_Peppol {
 	 * @var array
 	 */
 	private $held = array();
+
+	/**
+	 * Documents held for their total in this request, by SuperFaktura ID, so the order does not get the same note twice.
+	 *
+	 * @var WP_Error[]
+	 */
+	private $held_for_total = array();
 
 	/**
 	 * Constructor.
@@ -357,8 +379,9 @@ class WC_SF_Peppol {
 	 * @param WC_Order $order       Order.
 	 * @param int      $document_id SuperFaktura ID of the document.
 	 * @return array|null State with 'status' (queued, processing, pending, accepted, failed or error), 'provider_status',
-	 *                    'failure_code', 'operation_id', 'error_code', 'message', 'sent_at' and 'checked_at', null when
-	 *                    the document was never sent.
+	 *                    'failure_code', 'operation_id', 'error_code', 'message' (translated), 'response' (of SuperFaktura,
+	 *                    as it came), 'sent_at' and 'checked_at'; a document held for its total also has
+	 *                    'total_cents' and 'expected_cents'. Null when the document was never sent.
 	 */
 	public function get_state( $order, $document_id ) {
 		$states = $this->get_states( $order );
@@ -374,6 +397,11 @@ class WC_SF_Peppol {
 	 * @param array    $state       State to merge into the saved one.
 	 */
 	private function save_state( $order, $document_id, $state ) {
+		// A new message replaces the response of SuperFaktura to the previous one too.
+		if ( array_key_exists( 'message', $state ) && ! array_key_exists( 'response', $state ) ) {
+			$state['response'] = '';
+		}
+
 		// Merge into the states saved in the database, not into this request's copy: a notification from SuperFaktura
 		// may have saved the state of another document meanwhile.
 		$states                        = $this->get_stored_states( $order );
@@ -431,6 +459,27 @@ class WC_SF_Peppol {
 		}
 
 		return 'accepted' === ( $state['status'] ?? '' ) && 'accepted' === ( $state['provider_status'] ?? '' );
+	}
+
+	/**
+	 * Whether a document was not sent because its total differed from the order. Such a document is sent automatically
+	 * like one never sent, e.g. after its regeneration: the total is checked again.
+	 *
+	 * @param array|null $state Peppol state.
+	 * @return bool
+	 */
+	public static function is_total_mismatch( $state ) {
+		return 'error' === ( $state['status'] ?? '' ) && self::TOTAL_MISMATCH === ( $state['error_code'] ?? '' );
+	}
+
+	/**
+	 * Whether a document goes automatically: it was never sent, or it was held because its total differed.
+	 *
+	 * @param array|null $state Peppol state.
+	 * @return bool
+	 */
+	public static function sends_automatically( $state ) {
+		return null === $state || self::is_total_mismatch( $state );
 	}
 
 	/**
@@ -525,6 +574,9 @@ class WC_SF_Peppol {
 	 * @param string   $type     Document type.
 	 */
 	public function document_created( $response, $order, $type ) {
+		// A new or regenerated document is checked again.
+		$this->held_for_total = array();
+
 		// While the documents of the order are regenerated, sending waits until all of them are done, so a credit note
 		// does not go with its old content after its invoice.
 		if ( isset( $this->held[ $order->get_id() ] ) ) {
@@ -554,6 +606,8 @@ class WC_SF_Peppol {
 	 * @param WC_Order $order Order.
 	 */
 	public function hold( $order ) {
+		$this->held_for_total = array();
+
 		if ( isset( $this->held[ $order->get_id() ] ) ) {
 			$this->held[ $order->get_id() ]['depth']++;
 			return;
@@ -721,7 +775,7 @@ class WC_SF_Peppol {
 			return;
 		}
 
-		if ( null === $this->get_state( $order, $regular_id ) ) {
+		if ( self::sends_automatically( $this->get_state( $order, $regular_id ) ) ) {
 			$this->send_document( $order, $regular_id );
 		} else {
 			$this->send_credit_notes( $order );
@@ -739,7 +793,7 @@ class WC_SF_Peppol {
 		}
 
 		foreach ( $this->get_documents( $order ) as $document_id => $document ) {
-			if ( 'cancel' === $document['type'] && null === $this->get_state( $order, $document_id ) ) {
+			if ( 'cancel' === $document['type'] && self::sends_automatically( $this->get_state( $order, $document_id ) ) ) {
 				$this->send_document( $order, $document_id );
 			}
 		}
@@ -766,12 +820,12 @@ class WC_SF_Peppol {
 	 * @param int      $document_id SuperFaktura ID of the credit note.
 	 */
 	private function send_credit_note( $order, $document_id ) {
-		if ( ! $document_id || null !== $this->get_state( $order, $document_id ) ) {
+		if ( ! $document_id || ! self::sends_automatically( $this->get_state( $order, $document_id ) ) ) {
 			return;
 		}
 
 		$regular_id = (int) $order->get_meta( 'wc_sf_internal_regular_id', true );
-		if ( $regular_id && null === $this->get_state( $order, $regular_id ) ) {
+		if ( $regular_id && self::sends_automatically( $this->get_state( $order, $regular_id ) ) ) {
 			// Sends the invoice, then its credit notes.
 			$this->send_order_documents( $order );
 			return;
@@ -786,9 +840,10 @@ class WC_SF_Peppol {
 	 * @param WC_Order $order       Order.
 	 * @param int      $document_id SuperFaktura ID of the document.
 	 * @param int      $attempt     Number of the attempt, for sends scheduled again.
+	 * @param bool     $skip_check  Whether to send without checking the total ("Send despite the difference").
 	 * @return true|WP_Error
 	 */
-	public function send_document( $order, $document_id, $attempt = 0 ) {
+	public function send_document( $order, $document_id, $attempt = 0, $skip_check = false ) {
 		$documents = $this->get_documents( $order );
 		if ( ! isset( $documents[ $document_id ] ) ) {
 			return new WP_Error( 'peppol_unknown_document', __( 'The document does not belong to this order.', 'woocommerce-superfaktura' ) );
@@ -804,7 +859,7 @@ class WC_SF_Peppol {
 		if ( 'cancel' === $document['type'] ) {
 			$regular_id    = (int) $order->get_meta( 'wc_sf_internal_regular_id', true );
 			$regular_state = $this->get_state( $order, $regular_id );
-			if ( $regular_id && null === $regular_state ) {
+			if ( $regular_id && self::sends_automatically( $regular_state ) ) {
 				return $this->send_document( $order, $regular_id );
 			}
 			if ( ! $this->can_follow_invoice( $order ) ) {
@@ -814,8 +869,47 @@ class WC_SF_Peppol {
 
 		$api         = $this->wc_sf->sf_api( $this->wc_sf->invoice_generator->get_order_api_credentials( $order ) );
 		$webhook_url = $this->webhook_url( $order );
-		$response    = $api->sendPeppol( $document_id, $webhook_url, '' !== $webhook_url ? $this->webhook_secret() : '' );
 		$label       = $this->document_label( $document );
+
+		// A sending scheduled again after its total was checked, or after "Send despite the difference", is not checked again.
+		if ( null !== $state && 'retry' === $state['status'] && ! empty( $state['checked'] ) ) {
+			$skip_check = true;
+		}
+
+		if ( ! $skip_check && isset( $this->held_for_total[ $document_id ] ) ) {
+			return $this->held_for_total[ $document_id ];
+		}
+
+		$checked = $skip_check ? true : $this->check_total( $order, $document_id, $document, $api );
+		if ( is_wp_error( $checked ) && ! empty( $checked->get_error_data()['keep'] ) ) {
+			return $checked;
+		}
+		if ( is_wp_error( $checked ) ) {
+			$this->held_for_total[ $document_id ] = $checked;
+
+			$this->save_state(
+				$order,
+				$document_id,
+				array(
+					'status'          => 'error',
+					'provider_status' => '',
+					'failure_code'    => '',
+					'error_code'      => self::TOTAL_MISMATCH,
+					'message'         => $checked->get_error_message(),
+					'sent_at'         => time(),
+					'total_cents'     => $checked->get_error_data()['total_cents'],
+					'expected_cents'  => $checked->get_error_data()['expected_cents'],
+				)
+			);
+
+			// Translators: %1$s Document, e.g. "invoice IN260614", %2$s Reason.
+			$order->add_order_note( sprintf( __( 'Not sent via Peppol (eFaktúra): %1$s. %2$s', 'woocommerce-superfaktura' ), $label, $checked->get_error_data()['note'] ) );
+
+			return $checked;
+		}
+
+		// The document could not be loaded: handled like a failed sending (another attempt when SuperFaktura was not reached).
+		$response = false === $checked ? null : $api->sendPeppol( $document_id, $webhook_url, '' !== $webhook_url ? $this->webhook_secret() : '' );
 
 		if ( is_object( $response ) && empty( $response->error ) ) {
 			$this->save_state(
@@ -852,6 +946,7 @@ class WC_SF_Peppol {
 		$status     = (int) ( $error['status'] ?? 999 );
 		$error_code = (string) ( $error['error_code'] ?? '' );
 		$message    = $this->error_message( $error );
+		$response   = $this->error_response( $error );
 		$this->log( $order, $document, 'peppol_send', $status, $this->log_text( $error ) );
 
 		// Already sent or being sent: follow the existing sending.
@@ -897,7 +992,9 @@ class WC_SF_Peppol {
 						'failure_code'    => '',
 						'error_code'      => $error_code,
 						'message'         => $message,
+						'response'        => $response,
 						'sent_at'         => time(),
+						'checked'         => true === $checked,
 					)
 				);
 
@@ -921,14 +1018,232 @@ class WC_SF_Peppol {
 				'failure_code'    => '',
 				'error_code'      => $error_code,
 				'message'         => $message,
+				'response'        => $response,
 				'sent_at'         => time(),
 			)
 		);
 
 		// Translators: %1$s Document, e.g. "invoice IN260614", %2$s Reason.
-		$order->add_order_note( sprintf( __( 'Not sent via Peppol (eFaktúra): %1$s. %2$s', 'woocommerce-superfaktura' ), $label, $message ) );
+		$order->add_order_note( sprintf( __( 'Not sent via Peppol (eFaktúra): %1$s. %2$s', 'woocommerce-superfaktura' ), $label, $message ) . $this->wc_sf->technical_response_html( $response ) );
 
 		return new WP_Error( 'peppol_not_sent', $message );
+	}
+
+	/**
+	 * Whether the check of the document total before sending via Peppol is on.
+	 *
+	 * @return bool
+	 */
+	public function checks_total() {
+		return 'no' !== get_option( 'woocommerce_sf_peppol_check_total', 'yes' );
+	}
+
+	/**
+	 * API requests that send an invoice or a credit note: the check of its total loads it first.
+	 *
+	 * @return int
+	 */
+	public function requests_per_send() {
+		return $this->checks_total() ? 2 : 1;
+	}
+
+	/**
+	 * Total with VAT the document should have: the order total for the invoice, minus the refunded amount for the
+	 * credit note of a refund, minus the order total (or of its refunds) for the credit note of the whole order.
+	 * Not known for an invoice that leaves out refunded quantities.
+	 *
+	 * @param WC_Order $order       Order.
+	 * @param int      $document_id SuperFaktura ID of the document.
+	 * @param array    $document    Document from get_documents().
+	 * @return float|null Expected total, null when it cannot be known (e.g. the refund was deleted).
+	 */
+	public function expected_total( $order, $document_id, $document ) {
+		$expected = null;
+
+		if ( 'regular' === $document['type'] ) {
+			// With refunded quantities subtracted, the invoice total depends on the refunds made before it was created
+			// and on how they were made (quantities only), so it is not known.
+			$expected = $this->subtracts_refunds( $order ) ? null : (float) $order->get_total();
+		} elseif ( 'cancel' === $document['type'] && $document['refund_id'] ) {
+			$refund   = wc_get_order( $document['refund_id'] );
+			$expected = $refund instanceof WC_Order_Refund ? -1 * (float) $refund->get_amount() : null;
+		} elseif ( 'cancel' === $document['type'] ) {
+			// Without credit notes per refund, one credit note has all refunds of the order, or the whole order.
+			$expected = -1 * ( $order->get_refunds() ? (float) $order->get_total_refunded() : (float) $order->get_total() );
+		}
+
+		/**
+		 * Filters the total with VAT a document must have to be sent via Peppol (eFaktúra).
+		 *
+		 * Shops that change the document items with other filters can return the total they expect. Return null (or
+		 * false, or an empty string) to send the document without checking its total.
+		 *
+		 * @since 1.65.0
+		 *
+		 * @param float|null $expected    Expected total with VAT, negative for a credit note. Null when not known.
+		 * @param WC_Order   $order       Order.
+		 * @param string     $type        Document type: 'regular' (invoice) or 'cancel' (credit note).
+		 * @param int        $document_id SuperFaktura ID of the document.
+		 */
+		$expected = apply_filters( 'sf_peppol_expected_total', $expected, $order, $document['type'], (int) $document_id );
+
+		return ( null === $expected || false === $expected || '' === $expected || ! is_numeric( $expected ) ) ? null : (float) $expected;
+	}
+
+	/**
+	 * Whether the invoice of the order leaves out refunded quantities: the setting is on and the order has a refund.
+	 *
+	 * @param WC_Order $order Order.
+	 * @return bool
+	 */
+	private function subtracts_refunds( $order ) {
+		return 'yes' === get_option( 'woocommerce_sf_product_subtract_refunded_qty', 'no' ) && (bool) $order->get_refunds();
+	}
+
+	/**
+	 * Step in cents to which SuperFaktura rounds the cash payment of the document, when the plugin asked it to add
+	 * a rounding item: 5 cents in euros, whole crowns in Czech crowns. Other currencies are not rounded.
+	 *
+	 * @param WC_Order $order    Order.
+	 * @param array    $document Document from get_documents().
+	 * @return int 0 when the document has no rounding item.
+	 */
+	private function cash_rounding_step( $order, $document ) {
+		// A credit note of refunds (one refund, or the whole order with refunds) has no rounding item.
+		$of_refunds = ! empty( $document['refund_id'] ) || ( 'cancel' === $document['type'] && $order->get_refunds() );
+		if ( ! $this->wc_sf->invoice_generator->asks_cash_rounding( $order, $of_refunds ) ) {
+			return 0;
+		}
+
+		$steps = array(
+			'EUR' => 5,
+			'CZK' => 100,
+		);
+
+		return $steps[ $order->get_currency() ] ?? 0;
+	}
+
+	/**
+	 * Check before sending via Peppol that the document total in SuperFaktura equals the order, to the cent. A
+	 * document created or regenerated before the order changed, or one rounded differently, is not sent. A deducted
+	 * deposit counts as billed, and a cash rounding item the plugin asked for may change the total by half a rounding
+	 * step.
+	 *
+	 * @param WC_Order  $order       Order.
+	 * @param int       $document_id SuperFaktura ID of the document.
+	 * @param array     $document    Document from get_documents().
+	 * @param WC_SF_Api $api         API client.
+	 * @return bool|WP_Error True when the document can be sent, false when it could not be loaded, WP_Error when
+	 *                       its total differs.
+	 */
+	private function check_total( $order, $document_id, $document, $api ) {
+		// Tax documents for a received payment are created by SuperFaktura from the payment.
+		if ( ! $this->checks_total() || ! in_array( $document['type'], array( 'regular', 'cancel' ), true ) ) {
+			return true;
+		}
+
+		$expected = $this->expected_total( $order, $document_id, $document );
+		if ( null === $expected ) {
+			// A document held for its total stays held: it goes only with "Send despite the difference".
+			$state = $this->get_state( $order, $document_id );
+			if ( self::is_total_mismatch( $state ) ) {
+				return new WP_Error( 'peppol_total_mismatch', $this->total_mismatch_message( $order, $state ), array( 'keep' => true ) );
+			}
+
+			if ( 'regular' === $document['type'] && $this->subtracts_refunds( $order ) ) {
+				$this->log( $order, $document, 'peppol_send', null, 'Total not checked: refunded quantities are subtracted on the invoice.' );
+			}
+			return true;
+		}
+
+		$view = $api->invoice( $document_id );
+		if ( ! is_object( $view ) || ! isset( $view->Invoice->amount, $view->Invoice->vat ) ) {
+			return false;
+		}
+
+		$total = (float) $view->Invoice->amount + (float) $view->Invoice->vat;
+
+		// The invoice of a proforma invoice with a tax document deducts the paid deposit as items marked tax_deposit;
+		// the invoice still bills the whole order.
+		foreach ( (array) ( $view->InvoiceItem ?? array() ) as $item ) {
+			if ( ! empty( $item->tax_deposit ) ) {
+				$total -= (float) ( $item->item_price_vat ?? 0 );
+			}
+		}
+
+		// SuperFaktura keeps totals to the cent, also when the shop shows prices with more or fewer decimals.
+		$decimals       = 2;
+		$total_cents    = (int) round( $total * 100 );
+		$expected_cents = (int) round( $expected * 100 );
+		if ( $total_cents === $expected_cents ) {
+			return true;
+		}
+
+		// SuperFaktura rounds the cash payment to the nearest step: the total is a multiple of the step, at most half
+		// a step from the order.
+		$step = $this->cash_rounding_step( $order, $document );
+		if ( $step && 0 === $total_cents % $step && 2 * abs( $total_cents - $expected_cents ) <= $step ) {
+			return true;
+		}
+
+		// Held before with the same totals (checked again by a credit note, a bulk action or a status change): the
+		// order already has the note and the log its row.
+		$state = $this->get_state( $order, $document_id );
+		if ( self::is_total_mismatch( $state ) && isset( $state['total_cents'], $state['expected_cents'] ) && $total_cents === (int) $state['total_cents'] && $expected_cents === (int) $state['expected_cents'] ) {
+			return new WP_Error( 'peppol_total_mismatch', $this->total_mismatch_message( $order, $state ), array( 'keep' => true ) );
+		}
+
+		$this->log( $order, $document, 'peppol_send', self::LOG_STATUS_TOTAL_MISMATCH, sprintf( 'Not sent: document total %s, expected %s.', wc_format_decimal( $total, $decimals ), wc_format_decimal( $expected, $decimals ) ) );
+
+		return new WP_Error(
+			'peppol_total_mismatch',
+			$this->total_mismatch_text( $order, $total, $expected, false ),
+			array(
+				'total_cents'    => $total_cents,
+				'expected_cents' => $expected_cents,
+				// The order notes are outside the Invoices box, so the note says where the link and the PDF are.
+				'note'           => $this->total_mismatch_text( $order, $total, $expected, true ),
+			)
+		);
+	}
+
+	/**
+	 * What to do with a document whose total differs from the order.
+	 *
+	 * @param WC_Order $order    Order.
+	 * @param float    $total    Total of the document.
+	 * @param float    $expected Total the document should have.
+	 * @param bool     $in_note  True for the order note, which also says where the link and the PDF are.
+	 * @return string
+	 */
+	private function total_mismatch_text( $order, $total, $expected, $in_note ) {
+		$total_text    = html_entity_decode( wp_strip_all_tags( wc_price( $total, array( 'currency' => $order->get_currency() ) ) ), ENT_QUOTES, 'UTF-8' );
+		$expected_text = html_entity_decode( wp_strip_all_tags( wc_price( $expected, array( 'currency' => $order->get_currency() ) ) ), ENT_QUOTES, 'UTF-8' );
+
+		if ( $in_note ) {
+			// Translators: %1$s Document total, %2$s Expected total.
+			return sprintf( __( 'The document total (%1$s) differs from the order (%2$s). If the difference is only rounding, send the document with the "Send despite the difference" link in the Invoices box. If the order changed after the document was created, check the PDF of the document there before sending.', 'woocommerce-superfaktura' ), $total_text, $expected_text );
+		}
+
+		// Shown in the Invoices box, next to the "Send despite the difference" link.
+		// Translators: %1$s Document total, %2$s Expected total.
+		return sprintf( __( 'The document total (%1$s) differs from the order (%2$s). If the difference is only rounding, send the document with the "Send despite the difference" link. If the order changed after the document was created, check the PDF of the document before sending.', 'woocommerce-superfaktura' ), $total_text, $expected_text );
+	}
+
+	/**
+	 * Message of a document held for its total, built from the saved totals. The saved message is in the language
+	 * and with the link names of the moment the document was held; version 1.65.0 named the link "Send anyway".
+	 *
+	 * @param WC_Order $order Order.
+	 * @param array    $state Peppol state of a document held for its total.
+	 * @return string
+	 */
+	public function total_mismatch_message( $order, $state ) {
+		if ( ! isset( $state['total_cents'], $state['expected_cents'] ) ) {
+			return (string) ( $state['message'] ?? '' );
+		}
+
+		return $this->total_mismatch_text( $order, (int) $state['total_cents'] / 100, (int) $state['expected_cents'] / 100, false );
 	}
 
 	/**
@@ -1318,7 +1633,9 @@ class WC_SF_Peppol {
 			return false;
 		}
 
-		if ( null !== $this->get_state( $order, $document_id ) ) {
+		// A document held for its total may have been sent directly in SuperFaktura.
+		$state = $this->get_state( $order, $document_id );
+		if ( null !== $state && ! self::is_total_mismatch( $state ) ) {
 			return $this->is_locked( $order, $document_id );
 		}
 
@@ -1377,7 +1694,7 @@ class WC_SF_Peppol {
 			// A successful answer without the expected data.
 			$error = array(
 				'status'  => 999,
-				'message' => 'Unexpected response.',
+				'message' => self::UNEXPECTED_RESPONSE,
 			);
 		}
 
@@ -1385,7 +1702,7 @@ class WC_SF_Peppol {
 	}
 
 	/**
-	 * Readable reason of a refused or failed request.
+	 * Translated reason of a refused or failed request. The response itself is in error_response().
 	 *
 	 * @param array $error Last error of the API client.
 	 * @return string
@@ -1398,18 +1715,52 @@ class WC_SF_Peppol {
 			return __( 'eFaktúra is not activated for the company in SuperFaktura.', 'woocommerce-superfaktura' );
 		}
 
+		if ( 'peppol.precheck_failed' === $error_code && $this->get_issues( $error ) ) {
+			return __( 'SuperFaktura found problems in the document. Correct them, then send the document again.', 'woocommerce-superfaktura' );
+		}
+
+		// Nothing came back at all: no message, no error code and no reason.
+		$reason = is_object( $data ) && ! empty( $data->reason ) && is_scalar( $data->reason );
+		if ( '' === trim( (string) ( $error['message'] ?? '' ) ) && '' === $error_code && ! $reason ) {
+			return __( 'SuperFaktura did not answer.', 'woocommerce-superfaktura' );
+		}
+
+		return __( 'The request to SuperFaktura failed.', 'woocommerce-superfaktura' );
+	}
+
+	/**
+	 * Response of SuperFaktura to a refused or failed request, as it came, to show apart from the translated reason.
+	 *
+	 * @param array $error Last error of the API client.
+	 * @return string
+	 */
+	public function error_response( $error ) {
+		$error_code = (string) ( $error['error_code'] ?? '' );
+		$data       = $error['data'] ?? null;
+
+		if ( 'peppol.sending_not_available' === $error_code && is_object( $data ) && 'REGISTRATION_MISSING' === ( $data->reason ?? '' ) ) {
+			return '';
+		}
+
 		$issues = $this->get_issues( $error );
 		if ( 'peppol.precheck_failed' === $error_code && $issues ) {
-			// Translators: %s Problems found by SuperFaktura, separated by semicolons.
-			return sprintf( __( 'SuperFaktura found problems in the document: %s', 'woocommerce-superfaktura' ), implode( '; ', $issues ) );
+			return implode( '; ', $issues );
 		}
 
 		$message = trim( (string) ( $error['message'] ?? '' ) );
+		if ( self::UNEXPECTED_RESPONSE === $message ) {
+			// The plugin's own text.
+			$message = '';
+		}
+		if ( '' === $message ) {
+			// Without a message the error code is what SuperFaktura said.
+			$message = $error_code;
+		}
 		if ( is_object( $data ) && ! empty( $data->reason ) && is_scalar( $data->reason ) ) {
 			$message .= ' (' . $data->reason . ')';
 		}
 
-		return '' !== $message ? $message : __( 'SuperFaktura did not answer.', 'woocommerce-superfaktura' );
+		return trim( $message );
 	}
 
 	/**
@@ -1461,7 +1812,7 @@ class WC_SF_Peppol {
 			$text .= ' ' . implode( '; ', $issues );
 		}
 
-		return '' !== $text ? $text : 'Request failed without further information.';
+		return '' !== $text ? $text : WC_SuperFaktura::LOG_NO_REASON;
 	}
 
 	/**

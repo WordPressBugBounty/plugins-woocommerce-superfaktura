@@ -14,6 +14,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class WC_SF_Invoice {
 
+	/**
+	 * API log status of a document not created, because the order has no stored VAT percentages that the plugin
+	 * could rely on.
+	 */
+	const LOG_STATUS_NO_TAX_PERCENT = 991;
+
     /**
      * Instance of WC_SuperFaktura.
      *
@@ -129,6 +135,33 @@ class WC_SF_Invoice {
 
 
 	/**
+	 * Create the lock file of setting Prevent document duplicity.
+	 *
+	 * @param string $lock_file Path of the lock file.
+	 * @return resource Handle of the created lock file.
+	 * @throws Exception When the lock exists (a concurrent request holds it) or cannot be created.
+	 */
+	private function acquire_document_lock( $lock_file ) {
+		// An existing lock is the expected outcome for a concurrent request, not an error worth a PHP warning.
+		error_clear_last();
+		$fp = @fopen( $lock_file, 'x' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( $fp ) {
+			return $fp;
+		}
+
+		// The error of fopen(), read before file_exists() can replace it (a warning outside open_basedir). "File exists":
+		// the lock existed, even if the concurrent request has removed it since.
+		$error = error_get_last();
+		if ( false !== strpos( (string) ( $error['message'] ?? '' ), 'File exists' ) || @file_exists( $lock_file ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			throw new Exception( __( 'Request failed because of concurrency check.', 'woocommerce-superfaktura' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- written to the API log, escaped when shown.
+		}
+
+		// E.g. a temporary directory that is not writable or outside open_basedir. Not reported as a concurrent request.
+		// The text matches WC_SuperFaktura::LOG_LOCK_FAILED_PATTERN.
+		throw new Exception( sprintf( 'Lock file %s of setting Prevent document duplicity could not be created: %s', $lock_file, $error['message'] ?? 'unknown error' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- written to the API log, escaped when shown.
+	}
+
+	/**
 	 * Stop creating or editing a document because a check in SuperFaktura failed, and log why.
 	 *
 	 * Going on without the check could create the document twice or double its items.
@@ -184,6 +217,23 @@ class WC_SF_Invoice {
 
 
 	/**
+	 * Whether the plugin asks SuperFaktura to add a cash rounding item to a document of the order: cash on delivery
+	 * with the rounding setting on. A credit note of refunds totals exactly the refunded amounts, so it gets none.
+	 *
+	 * @param WC_Order $order     Order.
+	 * @param bool     $is_refund Whether the document is a credit note of refunds (of one refund, or of the whole
+	 *                            order with refunds).
+	 * @return bool
+	 */
+	public function asks_cash_rounding( $order, $is_refund ) {
+		return ! $is_refund
+			&& 'cod' === get_option( 'woocommerce_sf_gateway_' . $order->get_payment_method() )
+			&& 'yes' === get_option( 'woocommerce_sf_cod_add_rounding_item', 'no' );
+	}
+
+
+
+	/**
 	 * Generate or update an invoice.
 	 *
 	 * @param WC_Order             $order        Order.
@@ -222,6 +272,22 @@ class WC_SF_Invoice {
 		$retry_match = $refund || $force_create ? null : $order->get_meta( 'wc_sf_' . $type . '_retry_match', true );
 		if ( is_array( $retry_match ) && time() - (int) ( $retry_match['sent_at'] ?? 0 ) < 6 * HOUR_IN_SECONDS ) {
 			return new WP_Error( 'retry_pending', __( 'The previous attempt to create the document failed. A retry is scheduled. It first checks in SuperFaktura whether the document was created and creates it only if it was not. Wait for the retry.', 'woocommerce-superfaktura' ) );
+		}
+
+		// VAT rates of the order. Without them every item would go at 0 %.
+		$tax_rates = $this->get_order_tax_rates( $order );
+		if ( is_wp_error( $tax_rates ) ) {
+			$this->wc_sf->wc_sf_log(
+				array(
+					'order_id'         => $order->get_id(),
+					'document_type'    => $type,
+					'request_type'     => 'create',
+					'response_status'  => self::LOG_STATUS_NO_TAX_PERCENT,
+					'response_message' => $tax_rates->get_error_data(),
+				)
+			);
+			$order->add_order_note( $tax_rates->get_error_message() );
+			return $tax_rates;
 		}
 
 		try {
@@ -287,11 +353,7 @@ class WC_SF_Invoice {
 				// The site part keeps e-shops on one server, whose order IDs overlap, from blocking each other. It does not
 				// use home_url(), which multilingual plugins change per request.
 				$lock_file = get_temp_dir() . sprintf( 'lock_%s_%s_%s_%s', substr( md5( ABSPATH . get_current_blog_id() ), 0, 8 ), $order->get_id(), $type . ( $refund ? '_' . $refund->get_id() : '' ), date( 'YmdHi' ) );
-				// An existing lock is the expected outcome for a concurrent request, not an error worth a PHP warning.
-				$fp = @fopen( $lock_file, 'x' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-				if ( ! $fp ) {
-					throw new Exception( __( 'Request failed because of concurrency check.', 'woocommerce-superfaktura' ) );
-				}
+				$fp = $this->acquire_document_lock( $lock_file );
 			}
 
 			// A missed payment notification, or a proforma invoice marked as paid directly in SuperFaktura, leaves the
@@ -309,6 +371,7 @@ class WC_SF_Invoice {
 						if ( isset( $fp ) && $fp ) {
 							fclose( $fp );
 							unlink( $lock_file );
+							$fp = null;
 						}
 
 						$failed = $this->document_check_failed( $order, $type, $api, sprintf( 'Proforma invoice %s could not be loaded', $sf_proforma_id ) );
@@ -337,6 +400,7 @@ class WC_SF_Invoice {
 						if ( isset( $fp ) && $fp ) {
 							fclose( $fp );
 							unlink( $lock_file );
+							$fp = null;
 						}
 
 						if ( ! $attached ) {
@@ -392,7 +456,7 @@ class WC_SF_Invoice {
 				'invoice_currency' => $order->get_currency(),
 				'payment_type'     => get_option( 'woocommerce_sf_gateway_' . $order->get_payment_method() ),
 				'delivery_type'    => $delivery_type,
-				'rounding'         => get_option( 'woocommerce_sf_rounding', ( wc_prices_include_tax() ) ? 'item_ext' : 'document' ),
+				'rounding'         => get_option( 'woocommerce_sf_rounding', ( wc_prices_include_tax() ) ? 'item_ext' : 'item' ),
 				'issued_by'        => get_option( 'woocommerce_sf_issued_by' ),
 				'issued_by_phone'  => get_option( 'woocommerce_sf_issued_phone' ),
 				'issued_by_web'    => get_option( 'woocommerce_sf_issued_web' ),
@@ -401,8 +465,8 @@ class WC_SF_Invoice {
 				'order_no'         => $order->get_order_number(),
 			);
 
-			// A refund's credit note totals exactly the refunded amount, so it gets no rounding item.
-			if ( ! $refund && 'cod' === $set_invoice_data['payment_type'] && 'yes' === get_option( 'woocommerce_sf_cod_add_rounding_item', 'no' ) ) {
+			// A credit note of refunds totals exactly the refunded amounts.
+			if ( $this->asks_cash_rounding( $order, $refund || ( 'cancel' === $type && $order->get_refunds() ) ) ) {
 				$set_invoice_data['add_rounding_item'] = true;
 			}
 
@@ -759,15 +823,10 @@ class WC_SF_Invoice {
 				}
 			}
 
-			$tax_rates                   = array();
 			$possible_discount_tax_rates = array();
 			foreach ( $order->get_items( 'tax' ) as $tax_item ) {
-				if ( $tax_item instanceof WC_Order_Item_Tax ) {
-					$tax_rates[ $tax_item->get_rate_id() ] = $tax_item->get_rate_percent();
-
-					if ( 0 < $tax_item->get_tax_total() ) {
-						$possible_discount_tax_rates[ $tax_item->get_rate_id() ] = $tax_item->get_rate_percent();
-					}
+				if ( $tax_item instanceof WC_Order_Item_Tax && 0 < $tax_item->get_tax_total() && isset( $tax_rates[ $tax_item->get_rate_id() ] ) ) {
+					$possible_discount_tax_rates[ $tax_item->get_rate_id() ] = $tax_rates[ $tax_item->get_rate_id() ];
 				}
 			}
 
@@ -782,83 +841,10 @@ class WC_SF_Invoice {
 
 				/* REFUNDS */
 
+				// Each refund as in its own credit note: every item at its rate, the amount refunded outside the
+				// items split by the rates of the order.
 				foreach ( $refunds as $order_refund ) {
-
-					$refund_left = $order_refund->get_total();
-					$refund_tax_left = $order_refund->get_total_tax();
-
-					$refunded_items = $order_refund->get_items();
-					if ($refunded_items) {
-
-						foreach ( $refunded_items as $item_id => $item ) {
-
-							$product = $item->get_product();
-
-							$quantity = $item['qty'];
-							if ( empty( $quantity ) ) {
-								continue;
-							}
-
-							$item_tax = $this->get_item_tax_rate_from_map( $item->get_taxes(), $tax_rates );
-
-							$refund_data = array(
-								'name'       => wp_strip_all_tags( html_entity_decode( $item['name'] ) ),
-								'quantity'   => abs( $quantity ),
-								// SKU requires the product to exist in the database (not deleted).
-								'sku'        => $product ? $product->get_sku() : '',
-								'unit'       => 'ks',
-								'unit_price' => $order->get_item_subtotal( $item, false, false ) * -1,
-								'tax'        => $item_tax,
-							);
-
-							/**
-							 * Filters a credit note item created from a refund.
-							 *
-							 * Called for each refunded order item, and once more for the refunded amount not tied to any item.
-							 * Return null or false to leave the item out of the credit note.
-							 *
-							 * @param array|null|false $refund_data Credit note item data for the SuperFaktura API.
-							 * @param WC_Order         $order       Order.
-							 */
-							$refund_data = apply_filters( 'sf_refund_data', $refund_data, $order );
-
-							if ( $refund_data ) {
-								$api->addItem( $refund_data );
-							}
-
-							$refund_left -= ($item->get_total() + $item->get_total_tax());
-							$refund_tax_left -= $item->get_total_tax();
-						}
-					}
-
-					$refund_left = round($refund_left, 4);
-					if ($refund_left) {
-						$refund_description = $order_refund->get_reason();
-
-						$item_unit_price = ($refund_left - $refund_tax_left);
-						$item_tax = abs( round( ( $refund_tax_left ) / ($refund_left - $refund_tax_left) * 100 ) );
-
-						if (0 == $item_tax && $tax_rates ) {
-							$item_tax = $tax_rates[ array_key_first( $tax_rates ) ];
-							$item_unit_price = $item_unit_price / (1 + ( $item_tax / 100 ) );
-						}
-
-						$refund_data = array(
-							'name'        => __( 'Refunded', 'woocommerce-superfaktura' ),
-							'description' => $refund_description ? $refund_description : '',
-							'quantity'    => '',
-							'unit'        => '',
-							'unit_price'  => $item_unit_price,
-							'tax'         => $item_tax,
-						);
-
-						/** This filter is documented in includes/class-wc-sf-invoice.php */
-						$refund_data = apply_filters( 'sf_refund_data', $refund_data, $order );
-
-						if ( $refund_data ) {
-							$api->addItem( $refund_data );
-						}
-					}
+					$this->add_refund_items( $api, $order, $order_refund, $tax_rates );
 				}
 
 			} else {
@@ -867,6 +853,11 @@ class WC_SF_Invoice {
 
 				// Array of WC_Order_Item_Product.
 				$items = $order->get_items();
+
+				// With refunded quantities left out, the discount of the whole order would fall on fewer pieces: the
+				// discount goes on each line as a percentage instead, so it follows the quantity that is left.
+				$subtracts_quantities = 'yes' === get_option( 'woocommerce_sf_product_subtract_refunded_qty', 'no' ) && 0.0 !== (float) $order->get_total_qty_refunded();
+				$discount_per_line    = $subtracts_quantities || 'per_item' === get_option( 'woocommerce_sf_coupon_invoice_items', 'total' );
 
 				foreach ( $items as $item_id => $item ) {
 					$product = $item->get_product();
@@ -899,9 +890,9 @@ class WC_SF_Invoice {
 						$item_data['unit_price'] *= -1;
 					}
 
-					if ( 'per_item' === get_option( 'woocommerce_sf_coupon_invoice_items', 'total' ) ) {
+					if ( $discount_per_line ) {
 						$item_discount = $order->get_item_subtotal( $item, true, false ) - $order->get_item_total( $item, true, false );
-						if ( $item_discount ) {
+						if ( $item_discount && (float) $order->get_item_subtotal( $item, true, false ) ) {
 							$item_discount_percent             = $item_discount / $order->get_item_subtotal( $item, true, false ) * 100;
 							$item_data['discount']             = $item_discount_percent;
 							$item_data['discount_description'] = __( get_option( 'woocommerce_sf_discount_name', 'Zľava' ), 'woocommerce-superfaktura' );
@@ -1024,11 +1015,9 @@ class WC_SF_Invoice {
 							$gc_order = wc_get_order( $giftcard_data->get_order_id() );
 							$gc_item = $gc_order->get_item( $giftcard_data->get_order_item_id() );
 
-							$gc_tax_rates = array();
-							foreach ( $gc_order->get_items( 'tax' ) as $tax_item ) {
-								if ( $tax_item instanceof WC_Order_Item_Tax ) {
-									$gc_tax_rates[ $tax_item->get_rate_id() ] = $tax_item->get_rate_percent();
-								}
+							$gc_tax_rates = $this->get_order_tax_rates( $gc_order );
+							if ( is_wp_error( $gc_tax_rates ) ) {
+								$gc_tax_rates = array();
 							}
 
 							$gc_item_tax = $this->get_item_tax_rate_from_map( $gc_item->get_taxes(), $gc_tax_rates );
@@ -1138,29 +1127,16 @@ class WC_SF_Invoice {
 
 				if ( $order->get_fees() ) {
 					foreach ( $order->get_fees() as $fee ) {
-						$fee_total    = $fee->get_total();
-						$fee_tax_rate = 0;
-						$tax_class    = $fee->get_tax_class();
-						$tax_status   = $fee->get_tax_status();
+						// One item per VAT rate of the fee: net amount and rate.
+						$fee_parts = $this->get_fee_parts( $fee, $tax_rates );
 
-						if ($tax_status === 'taxable' && !empty($tax_class)) {
-							$tax_rates = WC_Tax::get_rates($tax_class);
-							if (!empty($tax_rates)) {
-								$fee_tax_rate = reset($tax_rates)['rate'];
-							}
-						}
-						else {
-							$fee_taxes     = $fee->get_taxes();
-							$fee_tax_total = array_sum( $fee_taxes['total'] );
-							$fee_tax_rate  = ( 0 == $fee_total ) ? 0 : round( ( $fee_tax_total / $fee_total ) * 100 );
-						}
-
+						foreach ( $fee_parts as $fee_part ) {
 						$item_data = array(
 							'name'       => $fee['name'],
 							'quantity'   => '',
 							'unit'       => '',
-							'unit_price' => $fee_total,
-							'tax'        => $fee_tax_rate,
+							'unit_price' => $fee_part['net'],
+							'tax'        => $fee_part['tax'],
 						);
 
 						if ( 'cancel' === $type ) {
@@ -1191,15 +1167,23 @@ class WC_SF_Invoice {
 						/**
 						 * Filters the invoice item of an order fee.
 						 *
-						 * @since 1.50.1
+						 * A fee with VAT in several rates (WooCommerce spreads a negative fee over the rates of the order)
+						 * is one item per rate, the filter is called for each.
 						 *
-						 * @param array             $item_data Invoice item data for the SuperFaktura API.
+						 * @since 1.50.1
+						 * @since 1.65.0 Called once per VAT rate of the fee, the rate is passed as $tax_rate.
+						 *
+						 * @param array|null|false  $item_data Invoice item data for the SuperFaktura API.
 						 * @param WC_Order          $order     Order.
 						 * @param WC_Order_Item_Fee $fee       Fee item.
+						 * @param float             $tax_rate  VAT rate of this item, in percent.
 						 */
-						$item_data = apply_filters( 'sf_fee_data', $item_data, $order, $fee );
+						$item_data = apply_filters( 'sf_fee_data', $item_data, $order, $fee, (float) $fee_part['tax'] );
 
-						$api->addItem( $item_data );
+						if ( $item_data ) {
+							$api->addItem( $item_data );
+						}
+						}
 					}
 				}
 
@@ -1208,13 +1192,26 @@ class WC_SF_Invoice {
 				// Ensure consistency with WooCommerce rounding settings.
 				$shipping_price = round($order->get_shipping_total() + $order->get_shipping_tax(), wc_get_price_decimals());
 
+				// The rate of the shipping VAT in the order. Shipping without VAT in the order (tax status None, VAT
+				// exempt, free shipping) is at 0 %, even when the shop's rate applies to shipping.
 				$shipping_tax = 0;
+				$first_rate   = null;
 				foreach ( $order->get_items( 'tax' ) as $tax_item ) {
-					$tax_rate = WC_Tax::_get_tax_rate($tax_item->get_rate_id());
-
-					if ( ! empty( $tax_item->get_shipping_tax_total() ) || ( '1' === $tax_rate['tax_rate_shipping'] && empty( $shipping_tax ) ) ) {
-						$shipping_tax = $tax_item->get_rate_percent();
+					if ( ! $tax_item instanceof WC_Order_Item_Tax || ! isset( $tax_rates[ $tax_item->get_rate_id() ] ) ) {
+						continue;
 					}
+					if ( null === $first_rate ) {
+						$first_rate = $tax_rates[ $tax_item->get_rate_id() ];
+					}
+					if ( 0.0 !== (float) $tax_item->get_shipping_tax_total() ) {
+						$shipping_tax = $tax_rates[ $tax_item->get_rate_id() ];
+					}
+				}
+
+				// The line of free shipping has no amount, so its rate changes no sum. A rate of the order keeps it from
+				// adding a 0 % row to the VAT recapitulation of the document.
+				if ( 0.0 === (float) $shipping_price && null !== $first_rate ) {
+					$shipping_tax = $first_rate;
 				}
 
 				$shipping_item_name = ( $shipping_price > 0 ) ? __( get_option( 'woocommerce_sf_shipping_item_name', 'Poštovné' ), 'woocommerce-superfaktura' ) : __( get_option( 'woocommerce_sf_free_shipping_name' ), 'woocommerce-superfaktura' );
@@ -1272,62 +1269,92 @@ class WC_SF_Invoice {
 
 				/* DISCOUNT */
 
-				if ( 'total' === get_option( 'woocommerce_sf_coupon_invoice_items', 'total' ) ) {
+				if ( ! $discount_per_line ) {
 					if ( $order->get_total_discount() ) {
-
-						// We use highest tax rate (in case there are several different tax rates in the order).
-						$discount_tax = ( $possible_discount_tax_rates ) ? max( $possible_discount_tax_rates ) : 0;
 
 						$discount_description = $this->wc_sf->get_discount_description( $order );
 
-						$discount_data = array(
-							'name'        => __( get_option( 'woocommerce_sf_discount_name', 'Zľava' ), 'woocommerce-superfaktura' ),
-							'description' => $discount_description ? $discount_description : '',
-							'quantity'    => '',
-							'unit'        => '',
-							'unit_price'  => ( 0 == $discount_tax ) ? $order->get_total_discount() * -1 : $order->get_total_discount( false ) / ( 1 + $discount_tax / 100 ) * -1,
-							'tax'         => $discount_tax,
-						);
+						// One discount item per VAT rate, so that the VAT of each rate matches the order.
+						$discounts = $this->get_discount_by_tax_rate( $order, $tax_rates, $set_invoice_data['rounding'] );
 
-						if ( 'cancel' === $type ) {
-							$discount_data['unit_price'] *= -1;
+						// The lines must carry the whole discount of the order; a plugin may add a discount outside the
+						// lines. The order's discount differs from what the lines deducted by the rounding of the VAT of
+						// each line (up to a cent per line).
+						if ( null !== $discounts ) {
+							$discount_gap = abs( array_sum( wp_list_pluck( $discounts, 'gross' ) ) - (float) $order->get_total_discount( false ) );
+							if ( $discount_gap > 0.01 * count( $order->get_items() ) + 0.005 ) {
+								$discounts = null;
+							}
 						}
 
-						/* accounting */
-						$item_type_discount = get_option( 'woocommerce_sf_item_type_discount' );
-						if ( $item_type_discount ) {
-							$discount_data['AccountingDetail']['type'] = $item_type_discount;
+						// An empty list: the discount is cancelled by the rounding of the VAT of the lines, no item.
+						if ( null === $discounts ) {
+							// The discount is not recorded on the order lines (or only partly): one item at the highest tax rate.
+							$discount_tax = ( $possible_discount_tax_rates ) ? max( $possible_discount_tax_rates ) : 0;
+							$discounts    = array(
+								array(
+									'tax'   => $discount_tax,
+									'gross' => ( 0 == $discount_tax ) ? (float) $order->get_total_discount() : (float) $order->get_total_discount( false ),
+								),
+							);
 						}
 
-						$analytics_account_discount = get_option( 'woocommerce_sf_analytics_account_discount' );
-						if ( $analytics_account_discount ) {
-							$discount_data['AccountingDetail']['analytics_account'] = $analytics_account_discount;
-						}
+						// The name set in the settings goes through translation filters (string translation plugins).
+						$discount_name = __( get_option( 'woocommerce_sf_discount_name', 'Zľava' ), 'woocommerce-superfaktura' ); // phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralText -- name from the settings, translated by string translation plugins.
 
-						$synthetic_account_discount = get_option( 'woocommerce_sf_synthetic_account_discount' );
-						if ( $synthetic_account_discount ) {
-							$discount_data['AccountingDetail']['synthetic_account'] = $synthetic_account_discount;
-						}
+						foreach ( $discounts as $discount ) {
+							$discount_data = array(
+								'name'        => $discount_name,
+								'description' => $discount_description ? $discount_description : '',
+								'quantity'    => '',
+								'unit'        => '',
+								'unit_price'  => $discount['gross'] / ( 1 + $discount['tax'] / 100 ) * -1,
+								'tax'         => $discount['tax'],
+							);
 
-						$preconfidence_discount = get_option( 'woocommerce_sf_preconfidence_discount' );
-						if ( $preconfidence_discount ) {
-							$discount_data['AccountingDetail']['preconfidence'] = $preconfidence_discount;
-						}
+							if ( 'cancel' === $type ) {
+								$discount_data['unit_price'] *= -1;
+							}
 
-						/**
-						 * Filters the invoice item of a discount.
-						 *
-						 * Return null or false to leave the discount out of the document.
-						 *
-						 * @since 1.8.21
-						 *
-						 * @param array|null|false $discount_data Invoice item data for the SuperFaktura API.
-						 * @param WC_Order         $order         Order.
-						 */
-						$discount_data = apply_filters( 'sf_discount_data', $discount_data, $order );
+							/* accounting */
+							$item_type_discount = get_option( 'woocommerce_sf_item_type_discount' );
+							if ( $item_type_discount ) {
+								$discount_data['AccountingDetail']['type'] = $item_type_discount;
+							}
 
-						if ( $discount_data ) {
-							$api->addItem( $discount_data );
+							$analytics_account_discount = get_option( 'woocommerce_sf_analytics_account_discount' );
+							if ( $analytics_account_discount ) {
+								$discount_data['AccountingDetail']['analytics_account'] = $analytics_account_discount;
+							}
+
+							$synthetic_account_discount = get_option( 'woocommerce_sf_synthetic_account_discount' );
+							if ( $synthetic_account_discount ) {
+								$discount_data['AccountingDetail']['synthetic_account'] = $synthetic_account_discount;
+							}
+
+							$preconfidence_discount = get_option( 'woocommerce_sf_preconfidence_discount' );
+							if ( $preconfidence_discount ) {
+								$discount_data['AccountingDetail']['preconfidence'] = $preconfidence_discount;
+							}
+
+							/**
+							 * Filters the invoice item of a discount.
+							 *
+							 * Called once for each VAT rate of the discounted products (since 1.65.0).
+							 * Return null or false to leave this discount item out of the document.
+							 *
+							 * @since 1.8.21
+							 * @since 1.65.0 Called once per VAT rate, the rate is passed as $tax_rate.
+							 *
+							 * @param array|null|false $discount_data Invoice item data for the SuperFaktura API.
+							 * @param WC_Order         $order         Order.
+							 * @param float            $tax_rate      VAT rate of this discount item, in percent.
+							 */
+							$discount_data = apply_filters( 'sf_discount_data', $discount_data, $order, $discount['tax'] );
+
+							if ( $discount_data ) {
+								$api->addItem( $discount_data );
+							}
 						}
 					}
 				}
@@ -1368,6 +1395,12 @@ class WC_SF_Invoice {
 				$api->addItem( $extra_item );
 			}
 		} catch ( Throwable $e ) {
+
+			// A lock left behind would block the next attempt for the rest of the minute.
+			if ( isset( $fp, $lock_file ) && $fp ) {
+				fclose( $fp );
+				unlink( $lock_file );
+			}
 
 			// Add log entry.
 			$this->wc_sf->wc_sf_log(
@@ -1486,7 +1519,7 @@ class WC_SF_Invoice {
 		if ( empty( $response ) ) {
 			$error                        = $api->getLastError();
 			$log_data['response_status']  = ( isset( $error['status'] ) ) ? $error['status'] : 999;
-			$log_data['response_message'] = ( isset( $error['message'] ) ) ? $error['message'] : 'Request failed without further information.';
+			$log_data['response_message'] = ( ! empty( $error['message'] ) ) ? $error['message'] : WC_SuperFaktura::LOG_NO_REASON;
 
 			// If request to create the document failed because SF API did not respond, we'll try again later
 			if ( ! $edit &&                                                              // only for creating a new document
@@ -1540,7 +1573,7 @@ class WC_SF_Invoice {
 		} elseif ( empty( $response->data->Invoice->id ) ) {
 			// Response without an error flag, but also without an actual invoice.
 			$log_data['response_status']  = 999;
-			$log_data['response_message'] = 'API response contained no invoice.';
+			$log_data['response_message'] = WC_SuperFaktura::LOG_NO_INVOICE;
 		}
 
 		$this->wc_sf->wc_sf_log( $log_data );
@@ -1861,20 +1894,173 @@ class WC_SF_Invoice {
 	}
 
 	/**
+	 * Net amount of a fee by VAT rate, as the order has it (get_tax_parts()).
+	 *
+	 * @param WC_Order_Item_Fee $fee       Fee item.
+	 * @param array             $tax_rates Tax rate percent by rate ID.
+	 * @return array List of array( 'net' => amount without VAT, 'tax' => rate ).
+	 */
+	private function get_fee_parts( $fee, $tax_rates ) {
+		// No VAT on the fee in the order (not taxable, VAT exempt, reverse charge): the parts are all at 0 %.
+		$taxes = ( 'taxable' === $fee->get_tax_status() ) ? $this->get_item_taxes( $fee ) : array();
+
+		return $this->get_tax_parts( (float) $fee->get_total(), $taxes, $tax_rates );
+	}
+
+	/**
+	 * VAT of an order or refund item by tax rate ID, without the rates where it has none.
+	 *
+	 * @param WC_Order_Item_Product|WC_Order_Item_Shipping|WC_Order_Item_Fee $item Item.
+	 * @return array Rate ID => VAT.
+	 */
+	private function get_item_taxes( $item ) {
+		$taxes = array();
+		foreach ( (array) ( $item->get_taxes()['total'] ?? array() ) as $rate_id => $tax ) {
+			if ( '' !== $tax && 0.0 !== (float) $tax ) {
+				$taxes[ $rate_id ] = (float) $tax;
+			}
+		}
+		return $taxes;
+	}
+
+	/**
+	 * Net amount of an item by VAT rate, as the order has it.
+	 *
+	 * VAT in one rate: the whole amount at that rate (e.g. the rate of the customer's country for OSS). VAT in several
+	 * rates (WooCommerce spreads a negative fee over the tax classes of the order): each rate gets the net amount its
+	 * VAT was computed from (VAT / rate), the share without VAT stays at 0 %. A made-up average rate would not exist
+	 * in the VAT recapitulation.
+	 *
+	 * @param float $total     Net amount of the item.
+	 * @param array $taxes     Non-zero VAT by tax rate ID (get_item_taxes()).
+	 * @param array $tax_rates Tax rate percent by rate ID.
+	 * @return array List of array( 'net' => amount without VAT, 'tax' => rate ).
+	 */
+	private function get_tax_parts( $total, $taxes, $tax_rates ) {
+		if ( ! $taxes ) {
+			return array( array( 'net' => $total, 'tax' => 0 ) );
+		}
+
+		if ( 1 === count( $taxes ) && isset( $tax_rates[ key( $taxes ) ] ) && (float) $tax_rates[ key( $taxes ) ] ) {
+			return array( array( 'net' => $total, 'tax' => $tax_rates[ key( $taxes ) ] ) );
+		}
+
+		$parts = array();
+		$net   = 0.0;
+		foreach ( $taxes as $rate_id => $tax ) {
+			// Every rate with VAT in the order has its percent (get_order_tax_rates()); VAT at a rate the order does
+			// not list cannot be placed, its net amount stays in the part without VAT.
+			$rate = isset( $tax_rates[ $rate_id ] ) ? (float) $tax_rates[ $rate_id ] : 0.0;
+			if ( ! $rate ) {
+				continue;
+			}
+			$parts[ (string) $rate ] = array(
+				'net' => ( $parts[ (string) $rate ]['net'] ?? 0.0 ) + $tax / ( $rate / 100 ),
+				'tax' => $rate,
+			);
+			$net += $tax / ( $rate / 100 );
+		}
+
+		// What is left belongs to products without VAT; a difference of rounded VAT stays with the largest part.
+		$rest = $total - $net;
+		if ( ! $parts || abs( $rest ) >= 0.01 * count( $parts ) ) {
+			$parts['0'] = array(
+				'net' => $rest,
+				'tax' => 0,
+			);
+		} else {
+			uasort(
+				$parts,
+				function ( $a, $b ) {
+					return abs( $b['net'] ) <=> abs( $a['net'] );
+				}
+			);
+			$parts[ key( $parts ) ]['net'] += $rest;
+		}
+
+		return array_values( $parts );
+	}
+
+	/**
+	 * VAT rates of the order in percent, by tax rate ID.
+	 *
+	 * Orders created before WooCommerce 3.7, or imported without recalculation, have no percent stored in their tax
+	 * items (WooCommerce reads it as 0). The percent of such a rate is taken from the shop's tax table, but only when
+	 * it matches the order's own lines (each line's VAT = its base times the percent, within rounding): a rate changed
+	 * in the table since the order was placed would put the wrong VAT on the document.
+	 *
+	 * @param WC_Order $order Order.
+	 * @return array|WP_Error Rate ID => percent. WP_Error (data: text for the API log) when a percent is missing and
+	 *                        the shop's tax table does not give one that matches the order.
+	 */
+	public function get_order_tax_rates( $order ) {
+		$tax_rates = array();
+		foreach ( $order->get_items( 'tax' ) as $tax_item ) {
+			if ( ! $tax_item instanceof WC_Order_Item_Tax ) {
+				continue;
+			}
+			$rate_id = $tax_item->get_rate_id();
+			$percent = $tax_item->get_rate_percent();
+
+			// A stored percent, or a rate without VAT in the order (its percent changes no amount).
+			if ( 0.0 !== (float) $percent || ( 0.0 === (float) $tax_item->get_tax_total() && 0.0 === (float) $tax_item->get_shipping_tax_total() ) ) {
+				$tax_rates[ $rate_id ] = $percent;
+				continue;
+			}
+
+			$rate    = WC_Tax::_get_tax_rate( $rate_id );
+			$percent = isset( $rate['tax_rate'] ) ? (float) $rate['tax_rate'] : 0.0;
+			$matches = 0.0 !== $percent;
+			$checked = 0;
+			foreach ( $order->get_items( array( 'line_item', 'shipping', 'fee' ) ) as $item ) {
+				if ( ! ( $item instanceof WC_Order_Item_Product || $item instanceof WC_Order_Item_Shipping || $item instanceof WC_Order_Item_Fee ) ) {
+					continue;
+				}
+				// Only lines with VAT in this one rate show it: a line with VAT in several rates (a negative fee spread
+				// over the rates of the order, compound rates) carries a share of each.
+				$taxes = $this->get_item_taxes( $item );
+				if ( ! isset( $taxes[ $rate_id ] ) || count( $taxes ) > 1 ) {
+					continue;
+				}
+				++$checked;
+				if ( abs( (float) $item->get_total() * $percent / 100 - $taxes[ $rate_id ] ) > 0.01 ) {
+					$matches = false;
+				}
+			}
+
+			// No line to check the rate with: it cannot be relied on.
+			$matches = $matches && $checked > 0;
+
+			if ( ! $matches ) {
+				return new WP_Error(
+					'no_tax_percent',
+					__( 'The document was not created, because the order does not store its VAT rates and the current tax rates of the shop do not match its VAT. Issue the document in SuperFaktura manually.', 'woocommerce-superfaktura' ),
+					sprintf( 'Tax rate %d (%s) of the order has no stored percent, the shop\'s rate (%s %%) does not match the VAT of its lines.', $rate_id, $tax_item->get_label(), $percent ? $percent : 'deleted' )
+				);
+			}
+
+			$tax_rates[ $rate_id ] = $percent;
+		}
+
+		return $tax_rates;
+	}
+
+	/**
 	 * Get the last matching tax rate percent for an order item from a rate map.
 	 *
-	 * @param array $taxes Item taxes array returned by WooCommerce.
-	 * @param array $tax_rates Tax rates indexed by rate ID.
+	 * @param array  $taxes     Item taxes array returned by WooCommerce.
+	 * @param array  $tax_rates Tax rates indexed by rate ID.
+	 * @param string $key       Part of the taxes to read: 'subtotal' (product lines) or 'total' (fees have only this).
 	 * @return float|int
 	 */
-	private function get_item_tax_rate_from_map( $taxes, $tax_rates ) {
-		if ( empty( $taxes['subtotal'] ) || ! is_array( $taxes['subtotal'] ) ) {
+	private function get_item_tax_rate_from_map( $taxes, $tax_rates, $key = 'subtotal' ) {
+		if ( empty( $taxes[ $key ] ) || ! is_array( $taxes[ $key ] ) ) {
 			return 0;
 		}
 
 		$item_tax = 0;
 
-		foreach ( $taxes['subtotal'] as $rate_id => $tax ) {
+		foreach ( $taxes[ $key ] as $rate_id => $tax ) {
 			if ( empty( $tax ) || ! isset( $tax_rates[ $rate_id ] ) ) {
 				continue;
 			}
@@ -1883,6 +2069,139 @@ class WC_SF_Invoice {
 		}
 
 		return $item_tax;
+	}
+
+	/**
+	 * Discount with VAT of the order's product lines, by VAT rate.
+	 *
+	 * A product line is sent at its price before discount, so the discount at a rate is what the document will show
+	 * for its lines with VAT (as SuperFaktura rounds them in the document's rounding mode) minus what the customer
+	 * paid for them: their totals and the order's VAT of that rate (without the VAT of fees), rounded the way
+	 * WooCommerce rounds the order total. The document total then equals the order total.
+	 *
+	 * @param WC_Order $order     Order.
+	 * @param array    $tax_rates Tax rate percent by rate ID.
+	 * @param string   $rounding  VAT rounding of the document: item, item_ext or document.
+	 * @return array|null List of array( 'tax' => rate, 'gross' => amount with VAT ), highest rate first, only for rates
+	 *                    with a discounted line; empty when the discount rounds to nothing; null when it cannot be
+	 *                    computed (a line has more than one tax rate).
+	 */
+	private function get_discount_by_tax_rate( $order, $tax_rates, $rounding ) {
+		// Lines before and after the discount, by tax rate ID (0 = without tax). Unless tax is rounded at subtotal,
+		// WooCommerce rounds each line total before adding it to the order total.
+		$round_lines = 'yes' !== get_option( 'woocommerce_tax_round_at_subtotal' );
+		$subtotal    = array();
+		$total       = array();
+		$discounted  = array();
+		foreach ( $order->get_items() as $item ) {
+			if ( ! $item instanceof WC_Order_Item_Product ) {
+				continue;
+			}
+			$taxes    = $item->get_taxes();
+			$rate_ids = array();
+			foreach ( array( 'subtotal', 'total' ) as $part ) {
+				foreach ( (array) ( $taxes[ $part ] ?? array() ) as $rate_id => $tax ) {
+					if ( '' !== $tax && 0.0 !== (float) $tax && isset( $tax_rates[ $rate_id ] ) ) {
+						$rate_ids[ $rate_id ] = true;
+					}
+				}
+			}
+			if ( count( $rate_ids ) > 1 ) {
+				return null;
+			}
+			$rate_id = $rate_ids ? key( $rate_ids ) : 0;
+			$rate    = $rate_id ? (float) $tax_rates[ $rate_id ] : 0.0;
+
+			// The line with VAT as the document has it: "item" rounds the line, "item_ext" the unit price (then times
+			// the quantity), "document" rounds only the sum of the rate.
+			$gross_before = (float) $item->get_subtotal() * ( 1 + $rate / 100 );
+			$quantity     = (float) $item->get_quantity();
+			if ( 'item' === $rounding ) {
+				$gross_before = round( $gross_before, wc_get_price_decimals() );
+			} elseif ( 'item_ext' === $rounding && $quantity > 0 ) {
+				$gross_before = round( $gross_before / $quantity, wc_get_price_decimals() ) * $quantity;
+			}
+			$subtotal[ $rate_id ] = ( $subtotal[ $rate_id ] ?? 0 ) + $gross_before;
+			if ( abs( (float) $item->get_subtotal() - (float) $item->get_total() ) > 0.000001 ) {
+				$discounted[ $rate_id ] = true;
+			}
+			$total[ $rate_id ]    = ( $total[ $rate_id ] ?? 0 ) + ( $round_lines ? round( (float) $item->get_total(), wc_get_price_decimals() ) : (float) $item->get_total() );
+		}
+
+		// VAT of the lines as the order has it: the tax item minus the VAT of fees at that rate.
+		$line_tax = array();
+		foreach ( $order->get_items( 'tax' ) as $tax_item ) {
+			if ( $tax_item instanceof WC_Order_Item_Tax ) {
+				$line_tax[ $tax_item->get_rate_id() ] = ( $line_tax[ $tax_item->get_rate_id() ] ?? 0 ) + (float) $tax_item->get_tax_total();
+			}
+		}
+		foreach ( $order->get_items( 'fee' ) as $fee ) {
+			if ( ! $fee instanceof WC_Order_Item_Fee ) {
+				continue;
+			}
+			foreach ( (array) ( $fee->get_taxes()['total'] ?? array() ) as $rate_id => $tax ) {
+				if ( isset( $line_tax[ $rate_id ] ) ) {
+					// WooCommerce adds the fee's VAT to the tax item rounded per line, unless tax is rounded at subtotal.
+					$line_tax[ $rate_id ] -= $round_lines ? (float) wc_round_tax_total( (float) $tax ) : (float) $tax;
+				}
+			}
+		}
+
+		// No line carries a discount: the discount of the order is outside the lines.
+		if ( ! $discounted ) {
+			return null;
+		}
+
+		$by_rate = array();
+		foreach ( $subtotal as $rate_id => $gross_before ) {
+			// A rate without a discounted line gets no discount item: what is left there is only the rounding of VAT.
+			if ( empty( $discounted[ $rate_id ] ) ) {
+				continue;
+			}
+			$rate = $rate_id ? (float) $tax_rates[ $rate_id ] : 0.0;
+			$key  = (string) $rate;
+
+			$by_rate[ $key ] = ( $by_rate[ $key ] ?? 0 ) + $gross_before - $total[ $rate_id ] - ( $rate_id ? ( $line_tax[ $rate_id ] ?? 0 ) : 0 );
+		}
+
+		// Round each rate so that the rounded amounts add up to the rounded total (largest remainder): rounding
+		// each rate on its own could move the document total by a cent.
+		$decimals = wc_get_price_decimals();
+		$unit     = pow( 10, -$decimals );
+		$rounded  = array();
+		foreach ( $by_rate as $rate => $gross ) {
+			$rounded[ $rate ] = round( $gross, $decimals );
+		}
+		$steps = (int) round( ( round( array_sum( $by_rate ), $decimals ) - array_sum( $rounded ) ) / $unit );
+		if ( $steps ) {
+			$errors = array();
+			foreach ( $by_rate as $rate => $gross ) {
+				$errors[ $rate ] = ( $gross - $rounded[ $rate ] ) * ( $steps > 0 ? 1 : -1 );
+			}
+			arsort( $errors );
+			foreach ( array_slice( array_keys( $errors ), 0, abs( $steps ) ) as $rate ) {
+				$rounded[ $rate ] = round( $rounded[ $rate ] + ( $steps > 0 ? $unit : -$unit ), $decimals );
+			}
+		}
+
+		$discounts = array();
+		foreach ( $rounded as $rate => $gross ) {
+			if ( 0.0 !== (float) $gross ) {
+				$discounts[] = array(
+					'tax'   => (float) $rate,
+					'gross' => (float) $gross,
+				);
+			}
+		}
+
+		usort(
+			$discounts,
+			function ( $a, $b ) {
+				return $b['tax'] <=> $a['tax'];
+			}
+		);
+
+		return $discounts;
 	}
 
 	/**
@@ -1902,14 +2221,33 @@ class WC_SF_Invoice {
 		$left     = round( (float) $refund->get_amount(), $decimals );
 
 		foreach ( $refund->get_items( array( 'line_item', 'shipping', 'fee' ) ) as $item ) {
+			if ( ! ( $item instanceof WC_Order_Item_Product || $item instanceof WC_Order_Item_Shipping || $item instanceof WC_Order_Item_Fee ) ) {
+				continue;
+			}
+
 			// Refund items are negative; a refunded item of negative value (e.g. a discount fee) comes out negative here.
 			$gross = round( -1 * ( (float) $item->get_total() + (float) $item->get_total_tax() ), $decimals );
 			if ( 0.0 === $gross ) {
 				continue;
 			}
 
-			$rate     = $this->get_refund_item_tax_rate( $item, $order, $tax_rates );
 			$quantity = $item->is_type( 'line_item' ) ? abs( (float) $item->get_quantity() ) : 0;
+
+			// VAT refunded in several rates (e.g. a negative fee spread over the rates of the order): one item per rate,
+			// each with the net amount of its VAT. Otherwise one item at the item's rate, its price without VAT worked
+			// out from the refunded amount with VAT.
+			$taxes = $this->get_item_taxes( $item );
+			if ( count( $taxes ) > 1 ) {
+				$parts = $this->get_tax_parts( (float) $item->get_total(), $taxes, $tax_rates );
+			} else {
+				$rate  = $this->get_refund_item_tax_rate( $item, $order, $tax_rates );
+				$parts = array(
+					array(
+						'net' => $gross / ( 1 + $rate / 100 ) * -1,
+						'tax' => $rate,
+					),
+				);
+			}
 
 			switch ( $item->get_type() ) {
 				case 'shipping':
@@ -1928,21 +2266,23 @@ class WC_SF_Invoice {
 					break;
 			}
 
-			$item_data = array(
-				'name'       => $name,
-				// Without a quantity (an amount refunded on a line) the whole amount is one line without a unit.
-				'quantity'   => $quantity ? $quantity : '',
-				'unit'       => $quantity ? 'ks' : '',
-				'unit_price' => $gross / ( $quantity ? $quantity : 1 ) / ( 1 + $rate / 100 ) * -1,
-				'tax'        => $rate,
-			);
+			foreach ( $parts as $part ) {
+				$item_data = array(
+					'name'       => $name,
+					// Without a quantity (an amount refunded on a line) the whole amount is one line without a unit.
+					'quantity'   => $quantity ? $quantity : '',
+					'unit'       => $quantity ? 'ks' : '',
+					'unit_price' => $part['net'] / ( $quantity ? $quantity : 1 ),
+					'tax'        => (float) $part['tax'],
+				);
 
-			if ( 'product' === $kind ) {
-				$product          = $item->get_product();
-				$item_data['sku'] = $product ? $product->get_sku() : '';
+				if ( 'product' === $kind ) {
+					$product          = $item->get_product();
+					$item_data['sku'] = $product ? $product->get_sku() : '';
+				}
+
+				$this->add_credit_note_item( $api, $order, $item_data, $kind );
 			}
-
-			$this->add_credit_note_item( $api, $order, $item_data, $kind );
 
 			$left -= $gross;
 		}
@@ -1955,6 +2295,21 @@ class WC_SF_Invoice {
 		// Amount refunded without items: split by the tax rates of the order, the last rate takes the rounding.
 		$amounts_by_rate = array();
 		foreach ( $order->get_items( array( 'line_item', 'shipping', 'fee' ) ) as $item ) {
+			if ( ! ( $item instanceof WC_Order_Item_Product || $item instanceof WC_Order_Item_Shipping || $item instanceof WC_Order_Item_Fee ) ) {
+				continue;
+			}
+
+			// An item with VAT in several rates counts at each of them.
+			$taxes = $this->get_item_taxes( $item );
+			if ( count( $taxes ) > 1 ) {
+				foreach ( $this->get_tax_parts( (float) $item->get_total(), $taxes, $tax_rates ) as $part ) {
+					$rate = (string) (float) $part['tax'];
+
+					$amounts_by_rate[ $rate ] = ( $amounts_by_rate[ $rate ] ?? 0 ) + $part['net'] * ( 1 + (float) $part['tax'] / 100 );
+				}
+				continue;
+			}
+
 			$rate = (string) $this->get_refund_item_tax_rate( $item, $order, $tax_rates );
 
 			$amounts_by_rate[ $rate ] = ( $amounts_by_rate[ $rate ] ?? 0 ) + (float) $item->get_total() + (float) $item->get_total_tax();
@@ -2018,7 +2373,16 @@ class WC_SF_Invoice {
 			}
 		}
 
-		/** This filter is documented in includes/class-wc-sf-invoice.php */
+		/**
+		 * Filters a credit note item created from a refund.
+		 *
+		 * Called for each item of a credit note of refunds (of one refund, or of the whole order with refunds): each
+		 * refunded order item, one per VAT rate when its VAT is in several rates, and each VAT rate of an amount
+		 * refunded outside the items. Return null or false to leave the item out of the credit note.
+		 *
+		 * @param array|null|false $refund_data Credit note item data for the SuperFaktura API.
+		 * @param WC_Order         $order       Order.
+		 */
 		$item_data = apply_filters( 'sf_refund_data', $item_data, $order );
 
 		if ( $item_data ) {

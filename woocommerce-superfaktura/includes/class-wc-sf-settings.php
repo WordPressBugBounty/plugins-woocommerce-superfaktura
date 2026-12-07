@@ -172,15 +172,15 @@ class WC_SF_Settings extends WC_Settings_Page {
 
 			if ( empty( $response ) ) {
 				$error = $api->getLastError();
-				throw new Exception( __( $error['message'] ) );
+				throw new Exception( (string) ( $error['message'] ?? '' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- escaped when shown.
 			}
 
 			return $response;
 		} catch ( Exception $e ) {
 			if ($error_message === null) {
-				$error_message = __( 'Data could not be loaded from SuperFaktura due to the following error:', 'woocommerce-superfaktura' );
+				$error_message = __( 'Data could not be loaded from SuperFaktura.', 'woocommerce-superfaktura' );
 			}
-			$this->notice = sprintf( '%s<br><em>%s</em>', $error_message, $e->getMessage() );
+			$this->notice = esc_html( $error_message ) . $this->wc_sf->technical_response_html( $e->getMessage() );
 			return null;
 		}
 	}
@@ -194,7 +194,7 @@ class WC_SF_Settings extends WC_Settings_Page {
 			'0' => __( 'Don\'t use', 'woocommerce-superfaktura' ),
 		);
 
-		$error_message = __( 'Payment methods could not be loaded from SuperFaktura due to the following error:', 'woocommerce-superfaktura' );
+		$error_message = __( 'Payment methods could not be loaded from SuperFaktura.', 'woocommerce-superfaktura' );
 		$response = $this->get_sf_data($error_message);
 
 		if ( $response ) {
@@ -238,7 +238,7 @@ class WC_SF_Settings extends WC_Settings_Page {
 			'0' => __( 'Don\'t use', 'woocommerce-superfaktura' ),
 		);
 
-		$error_message = __( 'Shipping methods could not be loaded from SuperFaktura due to the following error:', 'woocommerce-superfaktura' );
+		$error_message = __( 'Shipping methods could not be loaded from SuperFaktura.', 'woocommerce-superfaktura' );
 		$response = $this->get_sf_data($error_message);
 
 		if ( $response ) {
@@ -398,7 +398,6 @@ class WC_SF_Settings extends WC_Settings_Page {
 						'id'                => 'woocommerce_sf_invoice_proforma_count',
 						'default'           => '1',
 						'type'              => 'number',
-						'class'             => 'wi-small',
 						'custom_attributes' => array(
 							'min'  => 1,
 							'step' => 1,
@@ -410,7 +409,6 @@ class WC_SF_Settings extends WC_Settings_Page {
 						'id'                => 'woocommerce_sf_invoice_regular_count',
 						'default'           => '1',
 						'type'              => 'number',
-						'class'             => 'wi-small',
 						'custom_attributes' => array(
 							'min'  => 1,
 							'step' => 1,
@@ -422,7 +420,6 @@ class WC_SF_Settings extends WC_Settings_Page {
 						'id'                => 'woocommerce_sf_invoice_cancel_count',
 						'default'           => '1',
 						'type'              => 'number',
-						'class'             => 'wi-small',
 						'custom_attributes' => array(
 							'min'  => 1,
 							'step' => 1,
@@ -434,7 +431,6 @@ class WC_SF_Settings extends WC_Settings_Page {
 						'id'                => 'woocommerce_sf_invoice_count_decimals',
 						'default'           => '4',
 						'type'              => 'number',
-						'class'             => 'wi-small',
 						'custom_attributes' => array(
 							'min'  => 1,
 							'step' => 1,
@@ -504,12 +500,14 @@ class WC_SF_Settings extends WC_Settings_Page {
 						'title'   => __( 'VAT rounding', 'woocommerce-superfaktura' ),
 						'id'      => 'woocommerce_sf_rounding',
 						'type'    => 'select',
-						'default' => ( wc_prices_include_tax() ) ? 'item_ext' : 'document',
+						// Rounds VAT like WooCommerce: per line for prices without VAT (since 1.65.0), retail for prices with VAT.
+						'default' => ( wc_prices_include_tax() ) ? 'item_ext' : 'item',
 						'options' => array(
 							'document' => __( 'Whole document', 'woocommerce-superfaktura' ),
 							'item'     => __( 'Per item', 'woocommerce-superfaktura' ),
-							'item_ext' => __( 'Retail (recommended for eshops)', 'woocommerce-superfaktura' ),
+							'item_ext' => __( 'Retail (for prices with VAT)', 'woocommerce-superfaktura' ),
 						),
+						'desc'    => __( 'If you enter prices with VAT, choose "Retail". If you enter prices without VAT, choose "Per item". The invoice total then matches the order total.', 'woocommerce-superfaktura' ),
 					),
 					array(
 						'title'   => __( 'Rounding for cash on delivery orders', 'woocommerce-superfaktura' ),
@@ -960,6 +958,15 @@ class WC_SF_Settings extends WC_Settings_Page {
 						'class'    => 'wc-enhanced-select wc-sf-peppol-item',
 						'options'  => WC_SF_Peppol::send_options( $this->get_order_statuses(), get_option( 'woocommerce_sf_peppol_status', 'completed' ) ),
 						'desc_tip' => __( 'With "When the invoice is created", the invoice is sent as soon as the plugin creates it, you create it manually or you regenerate it. An invoice created in a cancelled, refunded or failed order is not sent at once. Invoices created before switching to this choice that were not sent yet are sent when the order is completed. With an order status, the invoice is sent when the order reaches that status, so it must be created by then. A sent invoice is never changed, not even by regeneration. It is corrected by a credit note. Credit notes are sent when they are created, an invoice not sent yet goes first.', 'woocommerce-superfaktura' ),
+					),
+					array(
+						'title'    => __( 'Check the total', 'woocommerce-superfaktura' ),
+						'id'       => 'woocommerce_sf_peppol_check_total',
+						'default'  => 'yes',
+						'type'     => 'checkbox',
+						'class'    => 'wc-sf-peppol-item',
+						'desc'     => __( 'Send an invoice or credit note only when its total in SuperFaktura matches the order total', 'woocommerce-superfaktura' ),
+						'desc_tip' => __( 'A document sent via Peppol can no longer be changed. When the totals differ, for example by a cent from rounding or because the order changed after the document was created, the plugin does not send the document and adds a note to the order. You send a document that differs only by rounding with the "Send despite the difference" link in the order. With prices without VAT, the totals match when you choose the VAT rounding "Per item".', 'woocommerce-superfaktura' ),
 					),
 					array(
 						'title'    => __( 'PDF in e-mails', 'woocommerce-superfaktura' ),
@@ -2109,10 +2116,7 @@ class WC_SF_Settings extends WC_Settings_Page {
 		$error = is_wp_error( $lists ) ? ( 'api_error' === $lists->get_error_code() ? $lists->get_error_message() : null ) : ( $lists['error'] ?? null );
 
 		if ( null !== $error && ! $this->notice ) {
-			$this->notice = esc_html__( 'Number sequences, logos and bank accounts could not be loaded from SuperFaktúra, so enter their IDs. The error was:', 'woocommerce-superfaktura' );
-			if ( '' !== $error ) {
-				$this->notice .= '<br><em>' . esc_html( $error ) . '</em>';
-			}
+			$this->notice = esc_html__( 'Number sequences, logos and bank accounts could not be loaded from SuperFaktúra, so enter their IDs.', 'woocommerce-superfaktura' ) . $this->wc_sf->technical_response_html( $error );
 		}
 
 		return is_wp_error( $lists ) ? null : $lists;
