@@ -13,8 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * WC_SF_Setup_Wizard class.
  *
  * A full-screen guide that connects the shop to SuperFaktúra and recommends settings for the shop's payment
- * gateways and shipping methods. It writes nothing until the summary is confirmed, and then only the settings
- * shown in the summary.
+ * gateways and shipping methods. It changes no setting until the summary is confirmed, and then only the settings
+ * shown in the summary. Before that it keeps only the Secret Key it shows to a shop without one (KEY_OPTION).
  *
  * It is offered (admin notice, button on the Authorization tab) only after a new activation while the API
  * credentials are empty, so updating the plugin changes nothing for existing sites. Anyone can start it from
@@ -32,6 +32,18 @@ class WC_SF_Setup_Wizard {
 	 * Authorization tab. Deleted when the wizard is completed.
 	 */
 	const OPTION = 'wc_sf_setup_wizard';
+
+	/**
+	 * Secret key for automatic pairing shown to a shop without one, kept until the wizard is saved. The user copies it
+	 * to SuperFaktúra before saving, so every load of the page must show the same key. Not a plugin setting: outside
+	 * the woocommerce_sf_ prefix, not exported, deleted on save and on uninstall.
+	 */
+	const KEY_OPTION = 'wc_sf_setup_secret_key';
+
+	/**
+	 * Format of a secret key the wizard accepts.
+	 */
+	const KEY_PATTERN = '/^[A-Za-z0-9]{16,64}$/';
 
 	/**
 	 * Nonce action for the wizard requests.
@@ -88,6 +100,25 @@ class WC_SF_Setup_Wizard {
 	}
 
 	/**
+	 * Offer the wizard on a site created after the plugin was activated for the whole network.
+	 *
+	 * @param WP_Site $site New site.
+	 */
+	public static function flag_new_site( $site ) {
+		if ( ! is_multisite() || ! $site instanceof WP_Site ) {
+			return;
+		}
+		$network_plugins = (array) get_site_option( 'active_sitewide_plugins', array() );
+		if ( ! isset( $network_plugins[ plugin_basename( WC_SF_FILE_PATH ) ] ) ) {
+			return;
+		}
+
+		switch_to_blog( (int) $site->blog_id );
+		self::flag_site();
+		restore_current_blog();
+	}
+
+	/**
 	 * Flag the current site when it has no API credentials yet.
 	 */
 	private static function flag_site() {
@@ -111,7 +142,8 @@ class WC_SF_Setup_Wizard {
 	 * @return bool
 	 */
 	public function should_offer() {
-		if ( false === get_option( self::OPTION, false ) ) {
+		// The wizard page needs WooCommerce.
+		if ( ! function_exists( 'WC' ) || false === get_option( self::OPTION, false ) ) {
 			return false;
 		}
 		if ( self::has_credentials() ) {
@@ -359,6 +391,8 @@ class WC_SF_Setup_Wizard {
 			'ppcp'     => 'paypal',
 		);
 		$cards  = '/stripe|woocommerce_payments|braintree|square|mollie|comgate|gpwebpay|gp_webpay|cardpay|payu|revolut|adyen|24pay|tatrapay|card/';
+		// Cash on delivery of other plugins, also paid by card to the courier (e.g. "cod_card"), before the card pattern.
+		$cod    = '/(^|[^a-z])cod([^a-z]|$)|dobierk|dobirk|cash_on_delivery|cashondelivery|nachnahme/';
 
 		if ( 'bacs' === $id ) {
 			$recommendation = array(
@@ -373,7 +407,7 @@ class WC_SF_Setup_Wizard {
 					$this->status_name( 'processing' )
 				),
 			);
-		} elseif ( 'cod' === $id ) {
+		} elseif ( preg_match( $cod, $id ) ) {
 			$recommendation = array(
 				'doc'       => 'invoice',
 				'proforma'  => '0',
@@ -526,19 +560,27 @@ class WC_SF_Setup_Wizard {
 			wp_die( esc_html__( 'Sorry, you are not allowed to access this page.', 'woocommerce-superfaktura' ), 403 );
 		}
 
-		// A missing secret key is generated for the page only and saved with the settings.
+		nocache_headers();
+		header( 'Content-Type: text/html; charset=' . get_option( 'blog_charset' ) );
+		$this->render_page();
+		exit;
+	}
+
+	/**
+	 * Print the wizard page.
+	 */
+	public function render_page() {
+		// A shop without a secret key gets one that is saved with the settings. Where pairing may already work without
+		// a key, no key is offered (see ajax_save()).
 		$this->secret_key = (string) get_option( 'woocommerce_sf_sync_secret_key', '' );
-		if ( '' === $this->secret_key ) {
-			$this->secret_key = WC_SF_Helper::generate_secret_key();
+		if ( '' === $this->secret_key && ! ( self::has_credentials() && $this->pairing_in_use() ) ) {
+			$this->secret_key = $this->page_secret_key();
 		}
 
 		$version = $this->wc_sf->version;
 		wp_register_style( 'wc-sf-setup', plugins_url( 'assets/css/admin-setup-wizard.css', WC_SF_FILE_PATH ), array( 'common', 'forms', 'buttons', 'dashicons', 'colors' ), $version );
 		wp_register_script( 'wc-sf-setup', plugins_url( 'assets/js/admin-setup-wizard.js', WC_SF_FILE_PATH ), array(), $version, true );
 		wp_localize_script( 'wc-sf-setup', 'wcSfSetup', $this->get_script_data() );
-
-		nocache_headers();
-		header( 'Content-Type: text/html; charset=' . get_option( 'blog_charset' ) );
 		?>
 <!DOCTYPE html>
 <html <?php language_attributes(); ?>>
@@ -554,7 +596,21 @@ class WC_SF_Setup_Wizard {
 </body>
 </html>
 		<?php
-		exit;
+	}
+
+	/**
+	 * Secret key for a shop without one: the same on every load of the page until the wizard is saved.
+	 *
+	 * @return string
+	 */
+	private function page_secret_key() {
+		$key = get_option( self::KEY_OPTION, '' );
+		if ( ! is_string( $key ) || ! preg_match( self::KEY_PATTERN, $key ) ) {
+			$key = WC_SF_Helper::generate_secret_key();
+			update_option( self::KEY_OPTION, $key, false );
+		}
+
+		return $key;
 	}
 
 	/**
@@ -602,6 +658,11 @@ class WC_SF_Setup_Wizard {
 			'skippedFix'   => 'yes' === get_option( 'woocommerce_sf_invoice_regular_processing_skipped_fix', 'no' ),
 			'manualOn'     => 'yes' === get_option( 'woocommerce_sf_invoice_regular_manual', 'no' ) && 'yes' === get_option( 'woocommerce_sf_invoice_proforma_manual', 'no' ),
 			'statusNames'  => $status_names,
+			// What ajax_save() writes besides the fields of the form, for the summary: a Secret Key for a shop without
+			// one, and the pairing type of a new shop (by its answer about another e-shop). Both only when a payment
+			// method waits for its payment.
+			'newSecretKey' => '' === (string) get_option( 'woocommerce_sf_sync_secret_key', '' ) && '' !== $this->secret_key,
+			'newSyncType'  => $this->sets_sync_type(),
 			'current'      => array(
 				'companyId'   => (string) get_option( 'woocommerce_sf_company_id', '' ),
 				'lang'        => (string) get_option( 'woocommerce_sf_lang', 'sk' ),
@@ -620,16 +681,18 @@ class WC_SF_Setup_Wizard {
 				'loading'        => __( 'Loading data from SuperFaktúra…', 'woocommerce-superfaktura' ),
 				'saving'         => __( 'Saving…', 'woocommerce-superfaktura' ),
 				'failed'         => __( 'The request failed. Check your internet connection and try again.', 'woocommerce-superfaktura' ),
+				'invalid'        => __( 'The shop returned an unexpected response. Try again.', 'woocommerce-superfaktura' ),
 				'expired'        => __( 'The page has been open for too long. Reload it and try again.', 'woocommerce-superfaktura' ),
 				'response'       => __( 'Technical response:', 'woocommerce-superfaktura' ),
 				'chooseCompany'  => __( 'Choose a company', 'woocommerce-superfaktura' ),
+				'defaultCompany' => __( 'Default company of the account (current setting)', 'woocommerce-superfaktura' ),
 				'verifyNote'     => __( 'Verify the connection to continue.', 'woocommerce-superfaktura' ),
 				'companyNote'    => __( 'Choose a company to continue.', 'woocommerce-superfaktura' ),
 				/* translators: %s: name of the default item in SuperFaktúra. */
 				'sfDefault'      => __( 'Default in SuperFaktúra: %s', 'woocommerce-superfaktura' ),
 				'sfDefaultPlain' => __( 'Default in SuperFaktúra', 'woocommerce-superfaktura' ),
-				/* translators: %s: ID of an item in SuperFaktúra. */
-				'currentId'      => __( 'Current setting (ID %s)', 'woocommerce-superfaktura' ),
+				/* translators: %s: ID saved in the settings */
+				'missingId'      => __( 'ID %s: not found in your SuperFaktúra company', 'woocommerce-superfaktura' ),
 				'notUsed'        => __( 'Don\'t specify', 'woocommerce-superfaktura' ),
 				'other'          => __( 'Other', 'woocommerce-superfaktura' ),
 				'yes'            => __( 'Yes', 'woocommerce-superfaktura' ),
@@ -638,7 +701,16 @@ class WC_SF_Setup_Wizard {
 				'copied'         => __( 'Copied', 'woocommerce-superfaktura' ),
 				'newKey'         => __( 'New key', 'woocommerce-superfaktura' ),
 				'skippedFix'     => __( 'Invoice for orders without processing', 'woocommerce-superfaktura' ),
+				/* translators: %1$s: order status name, %2$s: order status name. */
+				'skippedFixNote' => __( 'An order in which every product is virtual and downloadable skips the status %1$s. The plugin creates its invoice in the status %2$s.', 'woocommerce-superfaktura' ),
 				'manualOn'       => __( 'Creating documents manually in orders', 'woocommerce-superfaktura' ),
+				'manualOnNote'   => __( 'An order without a document shows links that create an invoice or a proforma invoice.', 'woocommerce-superfaktura' ),
+				'syncType'       => __( 'Automatic pairing type', 'woocommerce-superfaktura' ),
+				'syncDefault'    => __( 'Default', 'woocommerce-superfaktura' ),
+				'syncMulti'      => __( 'Multiple eshops per single company', 'woocommerce-superfaktura' ),
+				/* translators: %s: name of the automatic pairing type. */
+				'syncKept'       => __( 'The automatic pairing type stayed "%s".', 'woocommerce-superfaktura' ),
+				'secretKey'      => __( 'Secret Key', 'woocommerce-superfaktura' ),
 				'leave'          => __( 'Leave the wizard? Your choices will not be saved.', 'woocommerce-superfaktura' ),
 				/* translators: %s: order status name. */
 				'paidBySetting'  => __( 'It is created as paid, because the setting "Set invoice as paid in these order statuses" contains %s.', 'woocommerce-superfaktura' ),
@@ -946,7 +1018,7 @@ class WC_SF_Setup_Wizard {
 					<div class="wc-sf-field" data-sum="<?php esc_attr_e( 'Bank account', 'woocommerce-superfaktura' ); ?>">
 						<label for="wc-sf-bank"><?php esc_html_e( 'Bank account on invoices', 'woocommerce-superfaktura' ); ?></label>
 						<select id="wc-sf-bank" name="bank" class="wc-sf-wide"></select>
-						<span class="wc-sf-hint"><?php esc_html_e( 'Customers send payments for proforma invoices to this account. For automatic pairing, the account must be connected in SuperFaktúra.', 'woocommerce-superfaktura' ); ?></span>
+						<span class="wc-sf-hint"><?php esc_html_e( 'The shop states this account on the documents it creates.', 'woocommerce-superfaktura' ); ?></span>
 					</div>
 					<div class="wc-sf-field" data-sum="<?php esc_attr_e( 'Invoice language', 'woocommerce-superfaktura' ); ?>" data-rec="country">
 						<label for="wc-sf-language"><?php esc_html_e( 'Invoice language', 'woocommerce-superfaktura' ); ?></label>
@@ -976,8 +1048,13 @@ class WC_SF_Setup_Wizard {
 		);
 		// With the "multi" sync type, documents carry the callback themselves and nothing has to be set up in SuperFaktúra.
 		$manual_pairing = 'multi' !== get_option( 'woocommerce_sf_sync_type', 'single' );
-		// A new key is saved only when pairing is not in use yet (see ajax_save()).
-		$show_key = '' !== (string) get_option( 'woocommerce_sf_sync_secret_key', '' ) || ! ( $configured && $this->pairing_in_use() );
+		// A new shop answers whether another e-shop issues documents in the same company. The company has one Callback
+		// URL in SuperFaktúra, so with another e-shop this one gets the "multi" type and nothing to enter there.
+		$asks_other_shop = $this->sets_sync_type();
+		$pairing_intro   = __( 'When SuperFaktúra pairs a payment with a proforma invoice or an invoice, it notifies the shop and the order is marked as paid.', 'woocommerce-superfaktura' );
+		$pairing_values  = __( 'So that SuperFaktúra can report the paired payment to the shop, enter these two values in SuperFaktúra once.', 'woocommerce-superfaktura' );
+		// The saved key, or a new one that is saved only when pairing is not in use yet (see render_page(), ajax_save()).
+		$show_key = '' !== $this->secret_key;
 		?>
 		<section class="wc-sf-section" data-step="3" data-title="<?php esc_attr_e( 'Payments', 'woocommerce-superfaktura' ); ?>" hidden>
 			<div class="wc-sf-body">
@@ -1071,39 +1148,83 @@ class WC_SF_Setup_Wizard {
 						<div class="wc-sf-pair" id="wc-sf-pairing" hidden>
 							<div>
 								<h2><?php esc_html_e( 'Automatic pairing of bank transfers', 'woocommerce-superfaktura' ); ?></h2>
-								<p class="wc-sf-muted wc-sf-small"><?php esc_html_e( 'When SuperFaktúra pairs a payment with the proforma invoice, it notifies the shop and the order is marked as paid. For this, enter these two values in SuperFaktúra once.', 'woocommerce-superfaktura' ); ?></p>
+								<p class="wc-sf-muted wc-sf-small"><?php echo esc_html( $asks_other_shop ? $pairing_intro : $pairing_intro . ' ' . $pairing_values ); ?></p>
 							</div>
-							<div class="wc-sf-field">
-								<span class="wc-sf-label"><?php esc_html_e( 'Callback URL', 'woocommerce-superfaktura' ); ?></span>
-								<div class="wc-sf-copyline"><code><?php echo esc_html( site_url( '/' ) . '?callback=wc_sf_order_paid' ); ?></code><button type="button" class="button" data-copy="<?php echo esc_attr( site_url( '/' ) . '?callback=wc_sf_order_paid' ); ?>" aria-label="<?php esc_attr_e( 'Copy the Callback URL', 'woocommerce-superfaktura' ); ?>"><?php esc_html_e( 'Copy', 'woocommerce-superfaktura' ); ?></button></div>
-							</div>
-							<div class="wc-sf-field">
-								<span class="wc-sf-label"><?php esc_html_e( 'Secret Key', 'woocommerce-superfaktura' ); ?></span>
-								<?php if ( $show_key ) : ?>
-									<div class="wc-sf-copyline"><code><?php echo esc_html( $this->secret_key ); ?></code><button type="button" class="button" data-copy="<?php echo esc_attr( $this->secret_key ); ?>" aria-label="<?php esc_attr_e( 'Copy the Secret Key', 'woocommerce-superfaktura' ); ?>"><?php esc_html_e( 'Copy', 'woocommerce-superfaktura' ); ?></button></div>
-									<input type="hidden" name="secret_key" value="<?php echo esc_attr( $this->secret_key ); ?>">
-								<?php else : ?>
-									<span class="wc-sf-hint"><?php esc_html_e( 'The Secret Key is not set yet. You can create it in the plugin settings under Integration.', 'woocommerce-superfaktura' ); ?></span>
+							<?php if ( $asks_other_shop ) : ?>
+								<div class="wc-sf-field">
+									<span class="wc-sf-label" id="wc-sf-other-shop-label"><?php esc_html_e( 'Does another e-shop also issue documents in this company?', 'woocommerce-superfaktura' ); ?></span>
+									<div class="wc-sf-choices" role="radiogroup" aria-labelledby="wc-sf-other-shop-label">
+										<label class="wc-sf-choice">
+											<input type="radio" name="other_shop" value="no" checked>
+											<b><?php esc_html_e( 'No', 'woocommerce-superfaktura' ); ?></b>
+										</label>
+										<label class="wc-sf-choice">
+											<input type="radio" name="other_shop" value="yes">
+											<b><?php esc_html_e( 'Yes', 'woocommerce-superfaktura' ); ?></b>
+										</label>
+									</div>
+								</div>
+								<div class="wc-sf-pair-part" data-other-shop="yes" hidden>
+									<p class="wc-sf-small"><?php esc_html_e( 'With every document, the plugin sends the address where SuperFaktúra reports the paired payment. You enter nothing in SuperFaktúra.', 'woocommerce-superfaktura' ); ?></p>
+									<p class="wc-sf-small">
+										<?php
+										printf(
+											/* translators: %s: field name in SuperFaktúra. */
+											esc_html__( 'If the field %s in the company settings in SuperFaktúra is filled in, do not change it. SuperFaktúra uses it only for documents that have no address of their own.', 'woocommerce-superfaktura' ),
+											'<b>' . esc_html__( 'Callback for payment', 'woocommerce-superfaktura' ) . '</b>'
+										);
+										?>
+									</p>
+									<p class="wc-sf-small">
+										<?php
+										printf(
+											/* translators: %s: link to the guide on the plugin's website. */
+											esc_html__( 'What else to set up when two e-shops issue documents in one company is in the guide %s.', 'woocommerce-superfaktura' ),
+											'<a href="' . esc_url( 'https://superfaktura.2day.sk/novinky/dva-e-shopy-v-jednej-firme/' ) . '" target="_blank" rel="noopener">' . esc_html__( 'Two e-shops in one company', 'woocommerce-superfaktura' ) . '</a>'
+										);
+										?>
+									</p>
+								</div>
+							<?php endif; ?>
+							<div class="wc-sf-pair-part"<?php echo $asks_other_shop ? ' data-other-shop="no"' : ''; ?>>
+								<?php if ( $asks_other_shop ) : ?>
+									<p class="wc-sf-muted wc-sf-small"><?php echo esc_html( $pairing_values ); ?></p>
 								<?php endif; ?>
+								<div class="wc-sf-field">
+									<span class="wc-sf-label"><?php esc_html_e( 'Callback URL', 'woocommerce-superfaktura' ); ?></span>
+									<div class="wc-sf-copyline"><code><?php echo esc_html( site_url( '/' ) . '?callback=wc_sf_order_paid' ); ?></code><button type="button" class="button" data-copy="<?php echo esc_attr( site_url( '/' ) . '?callback=wc_sf_order_paid' ); ?>" aria-label="<?php esc_attr_e( 'Copy the Callback URL', 'woocommerce-superfaktura' ); ?>"><?php esc_html_e( 'Copy', 'woocommerce-superfaktura' ); ?></button></div>
+								</div>
+								<div class="wc-sf-field">
+									<span class="wc-sf-label"><?php esc_html_e( 'Secret Key', 'woocommerce-superfaktura' ); ?></span>
+									<?php if ( $show_key ) : ?>
+										<div class="wc-sf-copyline"><code><?php echo esc_html( $this->secret_key ); ?></code><button type="button" class="button" data-copy="<?php echo esc_attr( $this->secret_key ); ?>" aria-label="<?php esc_attr_e( 'Copy the Secret Key', 'woocommerce-superfaktura' ); ?>"><?php esc_html_e( 'Copy', 'woocommerce-superfaktura' ); ?></button></div>
+									<?php else : ?>
+										<span class="wc-sf-hint"><?php esc_html_e( 'The Secret Key is not set yet. You can create it in the plugin settings under Integration.', 'woocommerce-superfaktura' ); ?></span>
+									<?php endif; ?>
+								</div>
+								<p class="wc-sf-small">
+									<?php
+									printf(
+										/* translators: %1$s: link to SuperFaktúra settings, %2$s: field name, %3$s: field name. */
+										esc_html__( 'In SuperFaktúra, in the company you selected, open %1$s and enter them in the fields %2$s and %3$s.', 'woocommerce-superfaktura' ),
+										'<a href="' . esc_url( 'https://moja.superfaktura.sk/users/edit_profile/settings#tab-bmails' ) . '" data-sf-path="/users/edit_profile/settings#tab-bmails" target="_blank" rel="noopener">' . esc_html__( 'the settings', 'woocommerce-superfaktura' ) . '</a>',
+										'<b>' . esc_html__( 'Callback for payment', 'woocommerce-superfaktura' ) . '</b>',
+										'<b>' . esc_html__( 'Secret Key', 'woocommerce-superfaktura' ) . '</b>'
+									);
+									?>
+								</p>
+								<label class="wc-sf-check">
+									<input type="checkbox" id="wc-sf-pairing-done">
+									<span class="wc-sf-check-text">
+										<b><?php esc_html_e( 'This is set up in SuperFaktúra', 'woocommerce-superfaktura' ); ?></b>
+										<span class="wc-sf-muted wc-sf-small"><?php esc_html_e( 'If you do it later, the summary reminds you.', 'woocommerce-superfaktura' ); ?></span>
+									</span>
+								</label>
 							</div>
-							<p class="wc-sf-small">
-								<?php
-								printf(
-									/* translators: %1$s: link to SuperFaktúra settings, %2$s: field name, %3$s: field name. */
-									esc_html__( 'In SuperFaktúra, in the company you selected, open %1$s and enter them in the fields %2$s and %3$s.', 'woocommerce-superfaktura' ),
-									'<a href="' . esc_url( 'https://moja.superfaktura.sk/users/edit_profile/settings#tab-bmails' ) . '" data-sf-path="/users/edit_profile/settings#tab-bmails" target="_blank" rel="noopener">' . esc_html__( 'the settings', 'woocommerce-superfaktura' ) . '</a>',
-									'<b>' . esc_html__( 'Callback for payment', 'woocommerce-superfaktura' ) . '</b>',
-									'<b>' . esc_html__( 'Secret Key', 'woocommerce-superfaktura' ) . '</b>'
-								);
-								?>
-							</p>
-							<label class="wc-sf-check">
-								<input type="checkbox" id="wc-sf-pairing-done">
-								<span class="wc-sf-check-text">
-									<b><?php esc_html_e( 'This is set up in SuperFaktúra', 'woocommerce-superfaktura' ); ?></b>
-									<span class="wc-sf-muted wc-sf-small"><?php esc_html_e( 'If you do it later, the summary reminds you.', 'woocommerce-superfaktura' ); ?></span>
-								</span>
-							</label>
+							<?php if ( $show_key ) : ?>
+								<?php // Saved with either answer: with the "multi" type the key goes to SuperFaktúra in the address of every document. ?>
+								<input type="hidden" name="secret_key" value="<?php echo esc_attr( $this->secret_key ); ?>">
+							<?php endif; ?>
 						</div>
 					<?php endif; ?>
 				<?php endif; ?>
@@ -1145,23 +1266,60 @@ class WC_SF_Setup_Wizard {
 	}
 
 	/**
+	 * Whether the wizard chooses the pairing type: only for a shop that was never set up and has no saved type. Such a
+	 * shop is asked whether another e-shop issues documents in the same company (render_payments()), and ajax_save()
+	 * writes the type by its answer. Any other shop keeps what it has.
+	 *
+	 * @return bool
+	 */
+	private function sets_sync_type() {
+		return ! self::has_credentials() && false === get_option( 'woocommerce_sf_sync_type', false );
+	}
+
+	/**
 	 * Whether automatic pairing may already work: an enabled gateway creates proforma invoices, or invoices that are
-	 * not created as paid.
+	 * not created as paid (by the setting of the payment method or by the paid statuses, as in waits_for_payment()).
 	 *
 	 * @return bool
 	 */
 	private function pairing_in_use() {
+		$paid_statuses = $this->get_paid_statuses();
+
 		foreach ( array_keys( $this->get_gateways() ) as $id ) {
 			// Proforma invoices, or invoices that are not created as paid, can be paired in SuperFaktúra.
 			if ( ! empty( $this->current( 'woocommerce_sf_invoice_proforma_' . $id ) ) ) {
 				return true;
 			}
-			if ( ! empty( $this->current( 'woocommerce_sf_invoice_regular_' . $id ) ) && 'yes' !== $this->current( 'woocommerce_sf_invoice_regular_' . $id . '_set_as_paid' ) ) {
+			$status = $this->current( 'woocommerce_sf_invoice_regular_' . $id );
+			if ( ! empty( $status ) && 'yes' !== $this->current( 'woocommerce_sf_invoice_regular_' . $id . '_set_as_paid' ) && ! in_array( $status, $paid_statuses, true ) ) {
 				return true;
 			}
 		}
 
 		return false;
+	}
+
+	/**
+	 * Whether a later payment can be paired with the documents chosen for a payment method: a proforma invoice, or an
+	 * invoice that is not paid when created. The script of the page decides by the same rule when it shows the pairing
+	 * block (waitsForPayment()). Whether a paired payment then changes the order depends on the status the order is in
+	 * at that moment (setting "Order statuses for automatic pairing"), not on the status in which the document is created.
+	 *
+	 * @param string $doc            both, proforma, invoice or manual.
+	 * @param string $invoice_status Status in which the invoice is created, "0" for none.
+	 * @param bool   $paid           Whether the invoice is created as paid by the setting of the payment method.
+	 * @return bool
+	 */
+	private function waits_for_payment( $doc, $invoice_status, $paid ) {
+		if ( 'both' === $doc || 'proforma' === $doc ) {
+			return true;
+		}
+		if ( 'invoice' !== $doc || '0' === $invoice_status || $paid ) {
+			return false;
+		}
+
+		// An invoice created in one of the paid statuses is paid anyway.
+		return ! in_array( $invoice_status, $this->get_paid_statuses(), true );
 	}
 
 	/**
@@ -1458,6 +1616,21 @@ class WC_SF_Setup_Wizard {
 					<ul class="wc-sf-list wc-sf-list-plain">
 						<li id="wc-sf-done-sandbox" hidden><span class="dashicons dashicons-warning" aria-hidden="true"></span><span><b><?php esc_html_e( 'The sandbox is on.', 'woocommerce-superfaktura' ); ?></b> <?php esc_html_e( 'Documents are created in the test account. Before you start selling, turn the sandbox off in the plugin settings.', 'woocommerce-superfaktura' ); ?></span></li>
 						<li id="wc-sf-done-pairing" hidden><span class="dashicons dashicons-warning" aria-hidden="true"></span><span><b><?php self::has_credentials() ? esc_html_e( 'Check automatic pairing in SuperFaktúra.', 'woocommerce-superfaktura' ) : esc_html_e( 'Set up automatic pairing in SuperFaktúra.', 'woocommerce-superfaktura' ); ?></b> <?php esc_html_e( 'Enter the Callback URL and Secret Key in the company settings, otherwise orders paid by bank transfer are not marked as paid automatically. You can find them in the plugin settings under Integration.', 'woocommerce-superfaktura' ); ?></span></li>
+						<?php // Shown by the script when the saved pairing type is not the one the answer about another e-shop asked for (see ajax_save()). ?>
+						<li id="wc-sf-done-sync-type" hidden><span class="dashicons dashicons-warning" aria-hidden="true"></span><span><b></b> <?php esc_html_e( 'The wizard sets it only in a shop that is not set up yet.', 'woocommerce-superfaktura' ); ?>
+							<span data-sync-single hidden>
+								<?php
+								// Only for the default type that stayed although another e-shop issues documents in the company.
+								printf(
+									/* translators: %s: field name in SuperFaktúra. */
+									esc_html__( 'With the type "Default", SuperFaktúra reports payments to the one address entered in the company settings in SuperFaktúra, in the field %s. If this address belongs to another e-shop, the orders of this shop are not marked as paid after payment.', 'woocommerce-superfaktura' ),
+									'<b>' . esc_html__( 'Callback for payment', 'woocommerce-superfaktura' ) . '</b>'
+								);
+								echo ' ';
+								esc_html_e( 'With the type "Multiple eshops per single company", SuperFaktúra reports payments to the address of this shop, which the plugin sends with every document.', 'woocommerce-superfaktura' );
+								?>
+							</span>
+							<?php esc_html_e( 'You can change the automatic pairing type in the plugin settings under Integration.', 'woocommerce-superfaktura' ); ?></span></li>
 						<li><span class="dashicons dashicons-cart" aria-hidden="true"></span><span><b><?php esc_html_e( 'Try one order.', 'woocommerce-superfaktura' ); ?></b> <?php esc_html_e( 'Ideally with the payment method your customers use most. You can see the result in the order under Invoices and in the API log.', 'woocommerce-superfaktura' ); ?></span></li>
 						<li><span class="dashicons dashicons-admin-settings" aria-hidden="true"></span><span><b><?php esc_html_e( 'Go through the other settings.', 'woocommerce-superfaktura' ); ?></b> <?php esc_html_e( 'Accounting, cash registers and more options are in the plugin settings.', 'woocommerce-superfaktura' ); ?></span></li>
 					</ul>
@@ -1531,6 +1704,44 @@ class WC_SF_Setup_Wizard {
 	}
 
 	/**
+	 * Request a list of the company (logos, bank accounts).
+	 *
+	 * @param WC_SF_Api $api API client.
+	 * @param string    $url Path of the request.
+	 * @return array|object|null The answer, an empty array for a successful answer without a list (an empty body, null,
+	 *                           false), null when the request failed (no answer, a status other than 2xx, a body
+	 *                           that is not JSON).
+	 */
+	private function company_list( $api, $url ) {
+		$response = $api->get( $url, false );
+		if ( ! is_array( $response ) ) {
+			return null;
+		}
+
+		$body = trim( (string) wp_remote_retrieve_body( $response ) );
+		$list = json_decode( $body );
+		if ( '' !== $body && JSON_ERROR_NONE !== json_last_error() ) {
+			// Not an answer of SuperFaktúra, e.g. a page of a proxy.
+			return null;
+		}
+
+		return is_array( $list ) || is_object( $list ) ? $list : array();
+	}
+
+	/**
+	 * Whether a request for a list failed: no answer (see company_list()) or an answer with the error flag. Any other
+	 * answer is the list, also when it is empty or has another shape: an error would close step 2 to a company without
+	 * items. Such a company answers HTTP 200 with [] for the logos and {"error":0,"BankAccounts":[]} for the bank
+	 * accounts (seen on the test company on 8 December 2026; SuperFaktúra's documentation does not say it).
+	 *
+	 * @param mixed $response Answer from company_list().
+	 * @return bool
+	 */
+	private function request_failed( $response ) {
+		return ( ! is_array( $response ) && ! is_object( $response ) ) || ( is_object( $response ) && ! empty( $response->error ) );
+	}
+
+	/**
 	 * Error of the last API request, for wp_send_json_error(): a translated message and the response of
 	 * SuperFaktura as it came, shown apart.
 	 *
@@ -1549,10 +1760,12 @@ class WC_SF_Setup_Wizard {
 		$status = (int) ( $error['status'] ?? 0 );
 
 		// Wrong credentials: status 401, or the English message SuperFaktúra answers on all its versions.
-		if ( 401 === $status || false !== stripos( $message, 'Invalid API credentials' ) ) {
+		$wrong_credentials = false !== stripos( $message, 'Invalid API credentials' );
+		if ( 401 === $status || $wrong_credentials ) {
 			return array(
 				'message'  => __( 'SuperFaktúra did not accept the request. Check the e-mail, the API key, the account country and the Sandbox setting.', 'woocommerce-superfaktura' ),
-				'response' => '',
+				// Another reason SuperFaktúra gave, e.g. a Company ID of another account or a subscription without the API.
+				'response' => $wrong_credentials ? '' : $message,
 			);
 		}
 
@@ -1625,14 +1838,27 @@ class WC_SF_Setup_Wizard {
 			'delivery'  => array(),
 		);
 
+		// A list that could not be loaded is not an empty list: the page would offer only the default of SuperFaktúra
+		// and saving would drop the saved logo or bank account.
+		$logos = $this->company_list( $api, '/users/logo' );
+		if ( $this->request_failed( $logos ) ) {
+			wp_send_json_error( $this->api_error( $api, $logos ) );
+		}
+		$banks = $this->company_list( $api, '/bank_accounts/index' );
+		if ( $this->request_failed( $banks ) ) {
+			wp_send_json_error( $this->api_error( $api, $banks ) );
+		}
+
 		$result['sequences'] = WC_SF_Company_Lists::sequences( $sequences );
-		$result['logos']     = WC_SF_Company_Lists::logos( $api->getLogos() );
-		$result['banks']     = WC_SF_Company_Lists::banks( $api->getBankAccounts() );
+		$result['logos']     = WC_SF_Company_Lists::logos( $logos );
+		$result['banks']     = WC_SF_Company_Lists::banks( $banks );
 
 		$data = $api->get( '/dashboard/full_data' );
-		if ( ! is_object( $data ) ) {
+		if ( ! is_object( $data ) || ! empty( $data->error ) || ! isset( $data->company ) ) {
 			// Without the payment and delivery types, saving would reset the current mappings.
-			wp_send_json_error( array( 'message' => __( 'The payment and delivery types could not be loaded from SuperFaktúra.', 'woocommerce-superfaktura' ) . ' ' . __( 'The request failed. Check your internet connection and try again.', 'woocommerce-superfaktura' ) ) );
+			$error            = $this->api_error( $api, $data );
+			$error['message'] = __( 'The payment and delivery types could not be loaded from SuperFaktúra.', 'woocommerce-superfaktura' ) . ' ' . $error['message'];
+			wp_send_json_error( $error );
 		}
 		if ( isset( $data->company->custom_options->invoice ) ) {
 			$invoice = $data->company->custom_options->invoice;
@@ -1686,7 +1912,11 @@ class WC_SF_Setup_Wizard {
 			'bank'         => 'woocommerce_sf_bank_account_id',
 		);
 		foreach ( $ids as $field => $name ) {
-			$options[ $name ] = preg_replace( '/\D/', '', $this->posted( $field ) );
+			// A field the request does not carry keeps its saved value; an empty one means the default of SuperFaktúra.
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Checked in check_request().
+			if ( isset( $_POST[ $field ] ) ) {
+				$options[ $name ] = preg_replace( '/\D/', '', $this->posted( $field ) );
+			}
 		}
 
 		$language = $this->posted( 'language' );
@@ -1698,7 +1928,7 @@ class WC_SF_Setup_Wizard {
 		$statuses = $this->get_order_statuses();
 		$gateways = $this->get_gateways();
 		$manual          = false;
-		$proforma        = false;
+		$pairing         = false;
 		$skipped_fix     = false;
 		$pairing_before  = $this->pairing_in_use();
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Checked in check_request(), each value is sanitized below.
@@ -1710,10 +1940,13 @@ class WC_SF_Setup_Wizard {
 			$id  = $row['id'];
 			$doc = isset( $row['doc'] ) && in_array( $row['doc'], array( 'both', 'proforma', 'invoice', 'manual' ), true ) ? $row['doc'] : 'manual';
 
-			$pay_type = isset( $row['pay_type'] ) && is_string( $row['pay_type'] ) ? sanitize_text_field( $row['pay_type'] ) : '0';
-			$pay_type = '' !== $pay_type ? $pay_type : '0';
-			if ( '0' !== $pay_type || ! $configured || null !== $this->current( 'woocommerce_sf_gateway_' . $id ) ) {
-				$options[ 'woocommerce_sf_gateway_' . $id ] = $pay_type;
+			// A row without the payment type keeps the saved one.
+			if ( isset( $row['pay_type'] ) ) {
+				$pay_type = is_string( $row['pay_type'] ) ? sanitize_text_field( $row['pay_type'] ) : '0';
+				$pay_type = '' !== $pay_type ? $pay_type : '0';
+				if ( '0' !== $pay_type || ! $configured || null !== $this->current( 'woocommerce_sf_gateway_' . $id ) ) {
+					$options[ 'woocommerce_sf_gateway_' . $id ] = $pay_type;
+				}
 			}
 
 			$unsaved = null === $this->current( 'woocommerce_sf_invoice_regular_' . $id ) && null === $this->current( 'woocommerce_sf_invoice_proforma_' . $id );
@@ -1736,9 +1969,6 @@ class WC_SF_Setup_Wizard {
 				$proforma_status = '0';
 			} elseif ( 'proforma' === $doc ) {
 				$invoice_status = '0';
-				$proforma       = true;
-			} else {
-				$proforma = true;
 			}
 
 			if ( 'processing' === $invoice_status ) {
@@ -1746,10 +1976,14 @@ class WC_SF_Setup_Wizard {
 			}
 			$options[ 'woocommerce_sf_invoice_regular_' . $id ]  = $invoice_status;
 			$options[ 'woocommerce_sf_invoice_proforma_' . $id ] = $proforma_status;
+			$paid = 'no';
 			if ( in_array( $doc, array( 'both', 'invoice' ), true ) ) {
 				// While the invoice status makes the invoice paid anyway, the checkbox is locked and the saved value stays.
 				$paid = ! empty( $row['paid_auto'] ) ? get_option( 'woocommerce_sf_invoice_regular_' . $id . '_set_as_paid', 'no' ) : ( ! empty( $row['paid'] ) ? 'yes' : 'no' );
 				$options[ 'woocommerce_sf_invoice_regular_' . $id . '_set_as_paid' ] = 'yes' === $paid ? 'yes' : 'no';
+			}
+			if ( $this->waits_for_payment( $doc, $invoice_status, 'yes' === $paid ) ) {
+				$pairing = true;
 			}
 		}
 
@@ -1761,14 +1995,16 @@ class WC_SF_Setup_Wizard {
 			$options['woocommerce_sf_invoice_regular_manual']  = 'yes';
 			$options['woocommerce_sf_invoice_proforma_manual'] = 'yes';
 		}
-		if ( $proforma && ! $configured && false === get_option( 'woocommerce_sf_sync_type', false ) ) {
-			$options['woocommerce_sf_sync_type'] = 'single';
+		if ( $pairing && $this->sets_sync_type() ) {
+			// Another e-shop in the same company: the company's one Callback URL in SuperFaktúra stays as it is, and
+			// every document of this shop carries its own address ("multi"). Without the answer "yes", the default type.
+			$options['woocommerce_sf_sync_type'] = 'yes' === $this->posted( 'other_shop' ) ? 'multi' : 'single';
 		}
 		// Pairing that works today without a key must keep working, so a key is created only when pairing is not in use yet.
-		if ( $proforma && ! ( $configured && $pairing_before ) && '' === (string) get_option( 'woocommerce_sf_sync_secret_key', '' ) ) {
+		if ( $pairing && ! ( $configured && $pairing_before ) && '' === (string) get_option( 'woocommerce_sf_sync_secret_key', '' ) ) {
 			// The key shown on the page, which the user may have entered in SuperFaktúra already.
 			$secret_key = $this->posted( 'secret_key' );
-			$options['woocommerce_sf_sync_secret_key'] = preg_match( '/^[A-Za-z0-9]{16,64}$/', $secret_key ) ? $secret_key : WC_SF_Helper::generate_secret_key();
+			$options['woocommerce_sf_sync_secret_key'] = preg_match( self::KEY_PATTERN, $secret_key ) ? $secret_key : $this->page_secret_key();
 		}
 
 		// Shipping: only enabled methods.
@@ -1776,10 +2012,11 @@ class WC_SF_Setup_Wizard {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Checked in check_request(), each value is sanitized below.
 		$posted_shipping = isset( $_POST['ship'] ) && is_array( $_POST['ship'] ) ? wp_unslash( $_POST['ship'] ) : array();
 		foreach ( $posted_shipping as $row ) {
-			if ( ! is_array( $row ) || ! isset( $row['key'] ) || ! is_string( $row['key'] ) || ! isset( $methods[ $row['key'] ] ) ) {
+			// A row without the delivery type keeps the saved one.
+			if ( ! is_array( $row ) || ! isset( $row['key'], $row['type'] ) || ! is_string( $row['key'] ) || ! isset( $methods[ $row['key'] ] ) ) {
 				continue;
 			}
-			$type = isset( $row['type'] ) && is_string( $row['type'] ) ? sanitize_text_field( $row['type'] ) : '0';
+			$type = is_string( $row['type'] ) ? sanitize_text_field( $row['type'] ) : '0';
 			$type = '' !== $type ? $type : '0';
 			if ( '0' !== $type || ! $configured || null !== $this->current( 'woocommerce_sf_shipping_' . $row['key'] ) ) {
 				$options[ 'woocommerce_sf_shipping_' . $row['key'] ] = $type;
@@ -1867,7 +2104,18 @@ class WC_SF_Setup_Wizard {
 		}
 
 		delete_option( self::OPTION );
+		if ( '' !== (string) get_option( 'woocommerce_sf_sync_secret_key', '' ) ) {
+			// Without a saved key, the key of the page stays for the next run: the user may have entered it in SuperFaktúra.
+			delete_option( self::KEY_OPTION );
+		}
 
-		wp_send_json_success( array( 'saved' => count( $options ) ) );
+		// The pairing type the shop has now. It is not the one the page announced when the shop was set up after the
+		// page was rendered (an earlier save whose answer never arrived, another tab): the done screen says so.
+		wp_send_json_success(
+			array(
+				'saved'    => count( $options ),
+				'syncType' => 'multi' === get_option( 'woocommerce_sf_sync_type', 'single' ) ? 'multi' : 'single',
+			)
+		);
 	}
 }

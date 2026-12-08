@@ -30,6 +30,8 @@ foreach ( $wc_sf_site_ids as $wc_sf_site_id ) {
 	delete_option( 'wc_sf_remote_messages_error' );
 	// Offer of the setup wizard after a new activation.
 	delete_option( 'wc_sf_setup_wizard' );
+	// Secret Key the setup wizard showed before it was saved.
+	delete_option( 'wc_sf_setup_secret_key' );
 	// Notice that the upgrade to 1.65.0 turned the Peppol total check off.
 	delete_option( 'wc_sf_peppol_check_off_notice' );
 	wp_clear_scheduled_hook( 'wc_sf_fetch_messages' );

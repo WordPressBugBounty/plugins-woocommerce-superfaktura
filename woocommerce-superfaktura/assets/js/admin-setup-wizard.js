@@ -27,6 +27,13 @@
 		companyRequest: 0,
 		loading: false,
 		companyOk: false,
+		companies: 0,
+		hintTyped: false,
+		// The account whose Company ID the hidden field holds (see companyHint()).
+		hintAccount: '',
+		// The Company ID of that account, emptied after a failed check of another account (see restoreHint()).
+		hintKept: '',
+		pairing: false,
 		verifying: false,
 		saving: false
 	};
@@ -66,6 +73,7 @@
 
 	function request( action ) {
 		var body = new FormData( form );
+		body.set( 'company_hint', companyHint() );
 		body.append( 'action', action );
 		body.append( 'nonce', data.nonce );
 
@@ -75,14 +83,19 @@
 			} )
 			.then( function ( response ) {
 				return response.text().then( function ( text ) {
-					// An expired nonce or a lost session answers -1 or 0.
+					// An expired nonce or a lost session answers -1 or 0. Trying again cannot help, only a reload.
 					if ( '-1' === text.trim() || '0' === text.trim() ) {
-						throw new Error( i18n.expired );
+						var expired = new Error( i18n.expired );
+						expired.expired = true;
+						throw expired;
 					}
 					try {
 						return JSON.parse( text );
 					} catch ( error ) {
-						throw new Error( i18n.failed );
+						// The shop answered, but not with the data of the wizard (a PHP error, a page of a security plugin).
+						var invalid = new Error( i18n.invalid );
+						invalid.response = 'HTTP ' + response.status;
+						throw invalid;
 					}
 				} );
 			} )
@@ -104,8 +117,38 @@
 			form.elements.email.value,
 			form.elements.apikey.value,
 			form.elements.sandbox.checked ? 'yes' : 'no',
-			form.elements.company_hint.value
+			companyHint()
 		].join( '|' );
+	}
+
+	// The account a Company ID belongs to: country, e-mail and sandbox.
+	function accountKey() {
+		var lang = $( 'input[name="lang"]:checked', form );
+		return [ lang ? lang.value : '', form.elements.email.value.trim(), form.elements.sandbox.checked ? 'yes' : 'no' ].join( '|' );
+	}
+
+	// The Company ID sent with the connection check. The field is hidden after a successful check and keeps its
+	// value. With another e-mail, country or sandbox it is another account, and SuperFaktúra would refuse the ID of
+	// the previous one (401), so it is left out. It counts again once the form holds the account it belongs to.
+	function companyHint() {
+		var value = form.elements.company_hint.value;
+		return $( '#wc-sf-company-hint' ).hidden && state.hintAccount !== accountKey() ? '' : value;
+	}
+
+	// A failed check of another account empties the Company ID field. The ID comes back while the form holds its
+	// account again and leaves with it, unless the user has typed into the field: without the ID, an account whose
+	// default company cannot be used would fail the next check.
+	function restoreHint() {
+		var field = form.elements.company_hint;
+		var own = state.hintAccount === accountKey();
+		if ( ! state.hintKept || state.hintTyped ) {
+			return;
+		}
+		if ( own && '' === field.value ) {
+			field.value = state.hintKept;
+		} else if ( ! own && field.value === state.hintKept ) {
+			field.value = '';
+		}
 	}
 
 	function showError( element, message, response ) {
@@ -155,9 +198,27 @@
 		} );
 	}
 
+	// Whether the form holds the account saved in the settings (an empty API key field keeps the saved key).
+	function savedAccount() {
+		var lang = $( 'input[name="lang"]:checked', form );
+		var email = form.elements.email;
+		var sandbox = form.elements.sandbox;
+		return !! data.configured && !! lang && lang.value === ( data.current || {} ).lang &&
+			email.value.trim() === ( email.getAttribute( 'data-initial' ) || '' ).trim() && '' === form.elements.apikey.value &&
+			( sandbox.checked ? 'yes' : 'no' ) === sandbox.getAttribute( 'data-initial' );
+	}
+
+	// A company is chosen: any option but the "Choose a company" placeholder. The default company of the account has
+	// an empty value.
+	function companyChosen() {
+		var select = form.elements.company_id;
+		var option = select.options[ select.selectedIndex ];
+		return !! option && ! option.disabled;
+	}
+
 	// Step 1 is done once the current account details are verified and a company is chosen.
 	function stepOneReady() {
-		return state.connected && state.connectKey === credentialsKey() && !! form.elements.company_id.value;
+		return state.connected && state.connectKey === credentialsKey() && companyChosen();
 	}
 
 	function updateConnectNext() {
@@ -192,22 +253,38 @@
 		request( 'wc_sf_setup_connect' )
 			.then( function ( result ) {
 				var select = form.elements.company_id;
-				var wanted = select.value || form.elements.company_hint.value || select.getAttribute( 'data-initial' ) || '';
+				var hint = companyHint();
+				// A Company ID typed for this check wins over the company chosen before it.
+				var wanted = ( state.hintTyped && hint ) || select.value || hint || select.getAttribute( 'data-initial' ) || '';
+				// A shop set up without a Company ID uses the default company of the account. It keeps it unless the
+				// user chooses a company: the list does not say which one is the default.
+				var keepDefault = '' === ( data.current || {} ).companyId && savedAccount();
 				select.innerHTML = '';
-				if ( result.companies.length > 1 ) {
+				if ( result.companies.length > 1 && keepDefault ) {
+					select.add( new Option( i18n.defaultCompany, '' ) );
+				} else if ( result.companies.length > 1 ) {
 					// Never pick one of several companies for the user.
 					var placeholder = new Option( i18n.chooseCompany, '' );
 					placeholder.disabled = true;
 					select.add( placeholder );
 				}
+				// The only company of the account is its default company: a shop set up without a Company ID stays so.
+				var onlyDefault = keepDefault && 1 === result.companies.length;
 				result.companies.forEach( function ( company ) {
-					select.add( new Option( company.name + ' (ID ' + company.id + ')', company.id ) );
+					select.add( new Option( company.name + ' (ID ' + company.id + ')', onlyDefault ? '' : company.id ) );
 				} );
 				select.value = wanted && $( 'option[value="' + CSS.escape( wanted ) + '"]', select ) ? wanted : select.options[ 0 ].value;
 				state.connected = true;
 				state.connectKey = key;
+				state.companies = result.companies.length;
+				state.hintTyped = false;
 				if ( key === credentialsKey() ) {
-					// The company is chosen from the list now.
+					// The company is chosen from the list now. An answer for details the form no longer holds
+					// leaves the kept Company ID to its account.
+					state.hintKept = '';
+					if ( ! $( '#wc-sf-company-hint' ).hidden ) {
+						state.hintAccount = accountKey();
+					}
 					$( '#wc-sf-company-hint' ).hidden = true;
 				}
 				connectionChanged();
@@ -218,6 +295,11 @@
 			} )
 			.catch( function ( error ) {
 				state.connected = false;
+				if ( '' === companyHint() ) {
+					// The field shows again: without the ID of an account the check was not made for.
+					state.hintKept = form.elements.company_hint.value || state.hintKept;
+					form.elements.company_hint.value = '';
+				}
 				$( '#wc-sf-company-hint' ).hidden = false;
 				showError( $( '#wc-sf-connect-error' ), error.message, error.response );
 			} )
@@ -240,8 +322,8 @@
 			select.add( new Option( item.label, item.id ) );
 		} );
 		if ( current && ! $( 'option[value="' + CSS.escape( current ) + '"]', select ) ) {
-			// Keep a saved item the list does not contain, so saving does not change it.
-			select.add( new Option( format( i18n.currentId, current ), current ) );
+			// Keep a saved item the list does not contain, so saving does not change it, and say that it is missing.
+			select.add( new Option( format( i18n.missingId, current ), current ) );
 		}
 		select.value = current || '';
 		select.setAttribute( 'data-initial', initial || '' );
@@ -258,11 +340,7 @@
 		var has = function ( value ) {
 			return !! $( 'option[value="' + CSS.escape( String( value ) ) + '"]', select );
 		};
-		if ( saved && ! has( saved ) ) {
-			// Keep a saved type the list does not offer (e.g. "other" or one added by a filter).
-			select.add( new Option( 'other' === saved ? i18n.other : saved, saved ) );
-		}
-
+		// Only a type the company offers can be recommended, so this comes before the saved type is added back.
 		var rec = '0';
 		( recommended || [] ).some( function ( value ) {
 			if ( value && has( value ) ) {
@@ -272,16 +350,24 @@
 			return false;
 		} );
 
+		if ( saved && ! has( saved ) ) {
+			// Keep a saved type the list does not offer (e.g. "other" or one added by a filter).
+			var kept = new Option( 'other' === saved ? i18n.other : saved, saved );
+			kept.setAttribute( 'data-kept', '1' );
+			select.add( kept );
+		}
+
 		// A configured site keeps what it uses now, a new one starts with the recommendation.
 		select.value = saved || ( data.configured ? '0' : rec );
 		select.setAttribute( 'data-rec-type', rec );
 		select.setAttribute( 'data-initial', saved || '0' );
 	}
 
-	function showCompanyState( loading, error, response ) {
+	function showCompanyState( loading, error, response, noRetry ) {
 		$( '#wc-sf-company-loading' ).hidden = ! loading;
 		$( '#wc-sf-docs' ).hidden = loading || !! error || ! state.companyOk;
 		$( '#wc-sf-company-failed' ).hidden = ! error;
+		$( '#wc-sf-company-retry' ).hidden = !! noRetry;
 		setErrorText( $( '#wc-sf-company-error' ), error || '', response );
 	}
 
@@ -311,8 +397,12 @@
 				var current = data.current || {};
 				var lang = $( 'input[name="lang"]:checked', form );
 				// The saved IDs belong to the saved company. Another company keeps only the ones in its own lists, the
-				// rest starts from its defaults in SuperFaktúra.
-				var same = form.elements.company_id.value === current.companyId && ( lang && lang.value === current.lang );
+				// rest starts from its defaults in SuperFaktúra. A shop saved without a Company ID uses the default
+				// company of its account: the chosen "default company", or the only company the account has.
+				var company = form.elements.company_id.value;
+				var same = !! lang && lang.value === current.lang && ( '' !== current.companyId ?
+					company === current.companyId :
+					savedAccount() && ( '' === company || 1 === state.companies ) );
 				var pick = function ( value, items ) {
 					return same || items.some( function ( item ) {
 						return item.id === value;
@@ -347,10 +437,11 @@
 				if ( id !== state.companyRequest ) {
 					return;
 				}
+				// The data of the company loaded before stay in the form with the choices made since: going back to that
+				// company shows them again (state.loadedKey is kept).
 				state.companyKey = '';
-				state.loadedKey = '';
 				state.loading = false;
-				showCompanyState( false, error.message, error.response );
+				showCompanyState( false, error.message, error.response, error.expired );
 			} )
 			.then( function () {
 				if ( id === state.companyRequest ) {
@@ -376,13 +467,28 @@
 		return ( 'both' === doc || 'invoice' === doc ) && ( data.paidStatuses || [] ).indexOf( field( row, 'invoice' ).value ) !== -1;
 	}
 
+	// A later payment can be paired with the documents of the row: a proforma invoice, or an invoice that is not paid
+	// when created (see waits_for_payment() in PHP). The checkbox is also checked when the invoice status makes it paid.
+	function waitsForPayment( row ) {
+		var doc = field( row, 'doc' ).value;
+		if ( 'both' === doc || 'proforma' === doc ) {
+			return true;
+		}
+		return 'invoice' === doc && ! field( row, 'paid' ).checked;
+	}
+
+	// A new shop answers whether another e-shop issues documents in the same company. With "yes" saving writes the
+	// pairing type for several e-shops and nothing is entered in SuperFaktúra (see ajax_save() in PHP). A shop that is
+	// not asked has no such field.
+	function otherShop() {
+		var answer = $( 'input[name="other_shop"]:checked', form );
+		return !! answer && 'yes' === answer.value;
+	}
+
 	function updateRows() {
-		var anyProforma = false;
+		var anyPairing = false;
 		$$( '[data-gateway]', form ).forEach( function ( row ) {
 			var doc = field( row, 'doc' ).value;
-			if ( 'both' === doc || 'proforma' === doc ) {
-				anyProforma = true;
-			}
 			$$( '[data-show]', row ).forEach( function ( element ) {
 				element.hidden = element.getAttribute( 'data-show' ).split( ' ' ).indexOf( doc ) === -1;
 			} );
@@ -400,11 +506,19 @@
 			field( row, 'paid_auto' ).disabled = ! forced;
 			note.hidden = ! forced;
 			note.textContent = forced ? format( i18n.paidBySetting, statusName( field( row, 'invoice' ).value ) ) : '';
+
+			// After the checkbox has its state: an invoice paid by its status counts as paid.
+			anyPairing = anyPairing || waitsForPayment( row );
 		} );
 
+		state.pairing = anyPairing;
 		var pairing = $( '#wc-sf-pairing' );
 		if ( pairing ) {
-			pairing.hidden = ! anyProforma;
+			pairing.hidden = ! anyPairing;
+			// What to enter in SuperFaktúra, or that nothing is entered there, by the answer about another e-shop.
+			$$( '[data-other-shop]', pairing ).forEach( function ( part ) {
+				part.hidden = ( 'yes' === part.getAttribute( 'data-other-shop' ) ) !== otherShop();
+			} );
 		}
 
 		// eFaktúra: only for a SuperFaktúra SK account, its details only while it is on.
@@ -488,7 +602,8 @@
 				doc: rec.doc,
 				proforma: rec.proforma,
 				invoice: rec.invoice,
-				paid: rec.paid,
+				// As the summary says it: an invoice at one of the paid statuses is created as paid.
+				paid: rec.paid || ( data.paidStatuses || [] ).indexOf( rec.invoice ) !== -1,
 				payType: recType && '0' !== recType ? optionText( payType, recType ) : ''
 			} ) );
 		} );
@@ -497,12 +612,12 @@
 			var rec = row.getAttribute( 'data-rec-shipping' );
 			var select = $( 'select', row );
 			var match = select.value === rec;
-			setPill( row, '0' !== rec && match );
-			setRecommendation( row, match, optionText( select, rec ) );
-			if ( '0' === rec ) {
-				// The note about an unrecognized method is needed only until a type is chosen.
-				$( '[data-why]', row ).hidden = '0' !== select.value;
-			}
+			// The company may have the recognized delivery type turned off: then there is nothing to recommend.
+			var offered = '0' !== rec && !! $( 'option[value="' + CSS.escape( rec ) + '"]:not([data-kept])', select );
+			setPill( row, offered && match );
+			setRecommendation( row, match || ! offered, offered ? optionText( select, rec ) : '' );
+			// The note about an unrecognized method is needed only until a type is chosen.
+			$( '[data-why]', row ).hidden = '0' === rec ? '0' !== select.value : ! offered;
 		} );
 
 		$$( '[data-rec]:not([data-gateway])', form ).forEach( function ( container ) {
@@ -591,7 +706,8 @@
 		} );
 	}
 
-	function addSummaryRow( list, label, text ) {
+	// A setting saved with the step that has no field of its own, with a sentence that explains it.
+	function addSummaryRow( list, label, text, note ) {
 		var dt = document.createElement( 'dt' );
 		var dd = document.createElement( 'dd' );
 		dt.textContent = label;
@@ -602,6 +718,12 @@
 			pill.textContent = i18n.changed;
 			dd.appendChild( document.createTextNode( ' ' ) );
 			dd.appendChild( pill );
+		}
+		if ( note ) {
+			var line = document.createElement( 'span' );
+			line.className = 'wc-sf-sum-note wc-sf-muted wc-sf-small';
+			line.textContent = note;
+			dd.appendChild( line );
 		}
 		list.appendChild( dt );
 		list.appendChild( dd );
@@ -697,10 +819,25 @@
 			if ( 3 === step ) {
 				// Global settings saved together with the payments, see ajax_save().
 				if ( ! data.configured && ! data.skippedFix && invoiceAtProcessing() ) {
-					addSummaryRow( list, i18n.skippedFix, i18n.yes );
+					addSummaryRow( list, i18n.skippedFix, i18n.yes, format( i18n.skippedFixNote, statusName( 'processing' ), statusName( 'completed' ) ) );
 				}
 				if ( ! data.manualOn && newlyManual() ) {
-					addSummaryRow( list, i18n.manualOn, i18n.yes );
+					addSummaryRow( list, i18n.manualOn, i18n.yes, i18n.manualOnNote );
+				}
+				// Automatic pairing prepared for a payment method that waits for its payment.
+				if ( state.pairing && data.newSyncType ) {
+					addSummaryRow( list, i18n.syncType, otherShop() ? i18n.syncMulti : i18n.syncDefault );
+				}
+				if ( state.pairing && data.newSecretKey ) {
+					addSummaryRow( list, i18n.secretKey, i18n.newKey );
+				}
+			}
+			if ( 5 === step ) {
+				// eFaktúra is hidden for an account outside Slovakia and saved as off.
+				var account = $( 'input[name="lang"]:checked', form );
+				var peppol = form.elements.peppol;
+				if ( data.configured && peppol && 'yes' === peppol.getAttribute( 'data-initial' ) && account && 'sk' !== account.value ) {
+					addSummaryRow( list, peppol.closest( '[data-sum]' ).getAttribute( 'data-sum' ), i18n.no );
 				}
 			}
 
@@ -709,8 +846,9 @@
 			}
 		}
 
+		// With another e-shop in the company nothing is entered in SuperFaktúra, so there is nothing to remind.
 		var pairing = $( '#wc-sf-pairing' );
-		var pairingMissing = !! pairing && ! pairing.hidden && ! $( '#wc-sf-pairing-done' ).checked;
+		var pairingMissing = !! pairing && ! pairing.hidden && ! otherShop() && ! $( '#wc-sf-pairing-done' ).checked;
 		$( '#wc-sf-pairing-warning' ).hidden = ! pairingMissing;
 		$( '#wc-sf-done-pairing' ).hidden = ! pairingMissing;
 		$( '#wc-sf-done-sandbox' ).hidden = ! form.elements.sandbox.checked;
@@ -739,7 +877,7 @@
 			// Green only before the current step; a later step visited before stays grey but can be opened again.
 			tab.classList.toggle( 'is-done', number < step && ! blocked );
 			tab.classList.toggle( 'is-visited', number > step && number <= state.max && ! blocked );
-			button.disabled = number === step || number > state.max || blocked;
+			button.disabled = number === step || number > state.max || blocked || state.saving;
 			if ( button.disabled ) {
 				button.removeAttribute( 'data-go' );
 			} else {
@@ -756,6 +894,10 @@
 	}
 
 	function go( step ) {
+		// While the settings are being saved, the form stays as it was sent.
+		if ( state.saving && step !== DONE_STEP ) {
+			return;
+		}
 		// The documents need a verified account, payments, shipping and the summary the data of its company.
 		if ( step > 1 && step <= LAST_STEP && ! stepOneReady() ) {
 			step = 1;
@@ -794,6 +936,31 @@
 		}
 	}
 
+	// Back, the "Edit" links of the summary and the step tabs are off while the settings are being saved.
+	function lockNavigation( locked ) {
+		$$( '[data-go]', section( LAST_STEP ) ).forEach( function ( button ) {
+			button.disabled = locked;
+		} );
+		renderTabs();
+	}
+
+	// The pairing type is written only for a shop that is new when the save request arrives. When the shop was set up
+	// after the page was rendered (an earlier save whose answer never arrived, another tab), the type the summary named
+	// may not be the saved one. The done screen then names the type the shop has. It does not remind of the company
+	// settings in SuperFaktúra: with the type for several e-shops nothing is entered there, and with another e-shop in
+	// the company its Callback URL there must stay.
+	function showSavedSyncType( saved ) {
+		if ( ! data.newSyncType || ! state.pairing || ! saved || saved === ( otherShop() ? 'multi' : 'single' ) ) {
+			return;
+		}
+		var item = $( '#wc-sf-done-sync-type' );
+		$( 'b', item ).textContent = format( i18n.syncKept, 'multi' === saved ? i18n.syncMulti : i18n.syncDefault );
+		// The default type stayed although another e-shop issues documents in the company: what that means for the orders.
+		$( '[data-sync-single]', item ).hidden = 'single' !== saved;
+		item.hidden = false;
+		$( '#wc-sf-done-pairing' ).hidden = true;
+	}
+
 	function save() {
 		if ( state.saving ) {
 			return;
@@ -801,18 +968,22 @@
 		var button = $( '#wc-sf-save' );
 		var label = button.textContent;
 		state.saving = true;
+		lockNavigation( true );
 		setBusy( button, true, i18n.saving );
 		showError( $( '#wc-sf-save-error' ), '' );
 
 		request( 'wc_sf_setup_save' )
-			.then( function () {
+			.then( function ( result ) {
+				// The done screen first: the settings are saved whatever happens next.
 				go( DONE_STEP );
+				showSavedSyncType( result && result.syncType );
 			} )
 			.catch( function ( error ) {
 				showError( $( '#wc-sf-save-error' ), error.message, error.response );
 			} )
 			.then( function () {
 				state.saving = false;
+				lockNavigation( false );
 				setBusy( button, false, label );
 			} );
 	}
@@ -913,10 +1084,14 @@
 		if ( state.loading && key !== state.companyKey ) {
 			state.companyRequest++;
 			state.loading = false;
-			showCompanyState( false, '' );
 		}
 		// Going back to the account details of the last load keeps its data and the choices made since.
 		state.companyOk = !! state.loadedKey && key === state.loadedKey;
+		if ( ! state.loading ) {
+			// After the state is known: the documents of the loaded company show again, and with them their group in
+			// the summary; a message about another company's data goes away.
+			showCompanyState( false, '' );
+		}
 		renderTabs();
 	}
 
@@ -930,6 +1105,9 @@
 			target.value = target.getAttribute( 'data-initial' );
 		}
 		if ( section( 1 ).contains( target ) ) {
+			if ( 'company_hint' !== target.name ) {
+				restoreHint();
+			}
 			connectionChanged();
 			updateSfLinks();
 		}
@@ -940,6 +1118,11 @@
 
 	form.addEventListener( 'input', function ( event ) {
 		if ( section( 1 ).contains( event.target ) ) {
+			if ( 'company_hint' === event.target.name ) {
+				state.hintTyped = true;
+			} else {
+				restoreHint();
+			}
 			connectionChanged();
 		}
 		updateConnectNext();

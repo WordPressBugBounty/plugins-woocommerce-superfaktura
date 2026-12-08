@@ -2048,8 +2048,26 @@ msgid "Bank account on invoices"
 msgstr "Bankový účet na faktúrach"
 
 #: includes/class-wc-sf-setup-wizard.php
-msgid "Customers send payments for proforma invoices to this account. For automatic pairing, the account must be connected in SuperFaktúra."
-msgstr ""
+msgid "The shop states this account on the documents it creates."
+msgstr "Obchod uvedie tento účet na dokladoch, ktoré vytvorí."
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "The shop returned an unexpected response. Try again."
+msgstr "Obchod vrátil neočakávanú odpoveď. Skúste to znova."
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "Default company of the account (current setting)"
+msgstr "Predvolená firma účtu (terajšie nastavenie)"
+
+#. translators: %1$s: order status name, %2$s: order status name.
+#: includes/class-wc-sf-setup-wizard.php
+#, php-format
+msgid "An order in which every product is virtual and downloadable skips the status %1$s. The plugin creates its invoice in the status %2$s."
+msgstr "Objednávka, v ktorej je každý produkt virtuálny aj stiahnuteľný, preskočí stav %1$s. Faktúru k nej plugin vytvorí pri stave %2$s."
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "An order without a document shows links that create an invoice or a proforma invoice."
+msgstr "V objednávke bez dokladu pribudnú odkazy, ktorými vytvoríte faktúru alebo zálohovú faktúru."
 "Na tento účet budú zákazníci posielať platby za zálohové faktúry. Aby "
 "fungovalo automatické párovanie, účet musí byť pripojený v SuperFaktúre."
 
@@ -2089,7 +2107,7 @@ msgstr "Faktúru vystaviť v stave"
 
 #: includes/class-wc-sf-setup-wizard.php
 msgid "Payment type in SuperFaktúra"
-msgstr "Spôsob platby v SuperFaktúre"
+msgstr "Spôsob úhrady v SuperFaktúre"
 
 #: includes/class-wc-sf-setup-wizard.php
 msgid "Create the invoice as paid"
@@ -2104,11 +2122,60 @@ msgid "Automatic pairing of bank transfers"
 msgstr "Automatické párovanie platieb prevodom"
 
 #: includes/class-wc-sf-setup-wizard.php
-msgid "When SuperFaktúra pairs a payment with the proforma invoice, it notifies the shop and the order is marked as paid. For this, enter these two values in SuperFaktúra once."
-msgstr ""
-"Keď SuperFaktúra spáruje platbu so zálohovou faktúrou, oznámi to obchodu a "
-"objednávka sa označí ako zaplatená. Stačí na to raz zadať tieto dva údaje v "
-"SuperFaktúre."
+msgid "When SuperFaktúra pairs a payment with a proforma invoice or an invoice, it notifies the shop and the order is marked as paid."
+msgstr "Keď SuperFaktúra spáruje platbu so zálohovou faktúrou alebo s faktúrou, oznámi to obchodu a objednávka sa označí ako zaplatená."
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "So that SuperFaktúra can report the paired payment to the shop, enter these two values in SuperFaktúra once."
+msgstr "Aby SuperFaktúra mohla spárovanú platbu obchodu oznámiť, zadajte v nej raz tieto dva údaje."
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "Does another e-shop also issue documents in this company?"
+msgstr "Vystavuje do tejto firmy doklady aj iný e-shop?"
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "With every document, the plugin sends the address where SuperFaktúra reports the paired payment. You enter nothing in SuperFaktúra."
+msgstr "Plugin pošle s každým dokladom adresu, na ktorú má SuperFaktúra spárovanú platbu oznámiť. V SuperFaktúre nič nezadávate."
+
+#. translators: %s: field name in SuperFaktúra.
+#: includes/class-wc-sf-setup-wizard.php
+#, php-format
+msgid "If the field %s in the company settings in SuperFaktúra is filled in, do not change it. SuperFaktúra uses it only for documents that have no address of their own."
+msgstr "Ak je v nastaveniach firmy v SuperFaktúre vyplnené pole %s, nemeňte ho. SuperFaktúra ho použije len pre doklady, ktoré nemajú vlastnú adresu."
+
+#. translators: %s: link to the guide on the plugin's website.
+#: includes/class-wc-sf-setup-wizard.php
+#, php-format
+msgid "What else to set up when two e-shops issue documents in one company is in the guide %s."
+msgstr "Čo ešte nastaviť, keď do jednej firmy vystavujú doklady dva e-shopy, nájdete v návode %s."
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "Two e-shops in one company"
+msgstr "Dva e-shopy v jednej firme"
+
+#. translators: %s: name of the automatic pairing type.
+#: includes/class-wc-sf-setup-wizard.php
+#, php-format
+msgid "The automatic pairing type stayed \"%s\"."
+msgstr "Spôsob automatického párovania ostal „%s“."
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "The wizard sets it only in a shop that is not set up yet."
+msgstr "Sprievodca ho nastavuje len v obchode, ktorý ešte nie je nastavený."
+
+#. translators: %s: field name in SuperFaktúra.
+#: includes/class-wc-sf-setup-wizard.php
+#, php-format
+msgid "With the type \"Default\", SuperFaktúra reports payments to the one address entered in the company settings in SuperFaktúra, in the field %s. If this address belongs to another e-shop, the orders of this shop are not marked as paid after payment."
+msgstr "Pri voľbe „Štandardný spôsob“ oznamuje SuperFaktúra úhrady na jedinú adresu zadanú v nastaveniach firmy v SuperFaktúre v poli %s. Ak táto adresa patrí inému e-shopu, objednávky tohto obchodu sa po úhrade neoznačia ako zaplatené."
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "With the type \"Multiple eshops per single company\", SuperFaktúra reports payments to the address of this shop, which the plugin sends with every document."
+msgstr "Pri voľbe „Viac e-shopov v jednej firme“ oznamuje SuperFaktúra úhrady na adresu tohto obchodu, ktorú plugin posiela s každým dokladom."
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "You can change the automatic pairing type in the plugin settings under Integration."
+msgstr "Spôsob automatického párovania môžete zmeniť v nastaveniach pluginu v časti Integrácia."
 
 #: includes/class-wc-sf-setup-wizard.php
 msgid "Callback URL"
@@ -2154,7 +2221,7 @@ msgstr "Rozpoznané ako doručenie poštou."
 
 #: includes/class-wc-sf-setup-wizard.php
 msgid "The delivery method appears on the invoice. We recommend it based on the shipping methods in your shop."
-msgstr "Spôsob doručenia sa zobrazí na faktúre. Navrhujeme ho podľa spôsobov dopravy v obchode."
+msgstr "Spôsob dodania sa zobrazí na faktúre. Odporúčame ho podľa spôsobov dopravy v obchode."
 
 #: includes/class-wc-sf-setup-wizard.php
 msgid "On the invoice"
@@ -2360,12 +2427,6 @@ msgstr "Kopírovať Callback URL"
 msgid "Copy the Secret Key"
 msgstr "Kopírovať Secret Key"
 
-#. translators: %s: ID of an item in SuperFaktúra.
-#: includes/class-wc-sf-setup-wizard.php
-#, php-format
-msgid "Current setting (ID %s)"
-msgstr "Aktuálne nastavenie (ID %s)"
-
 #: includes/class-wc-sf-setup-wizard.php
 msgid "Default language of SuperFaktúra"
 msgstr "Predvolený jazyk SuperFaktúry"
@@ -2421,7 +2482,7 @@ msgstr "Stránka je otvorená príliš dlho. Obnovte ju a skúste to znova."
 
 #: includes/class-wc-sf-setup-wizard.php
 msgid "The payment and delivery types could not be loaded from SuperFaktúra."
-msgstr "Spôsoby platby a dodania sa zo SuperFaktúry nepodarilo načítať."
+msgstr "Spôsoby úhrady a dodania sa zo SuperFaktúry nepodarilo načítať."
 
 #. translators: %s: order status name.
 #: includes/class-wc-sf-setup-wizard.php
@@ -2501,7 +2562,7 @@ msgstr "len ručne"
 #: includes/class-wc-sf-setup-wizard.php
 #, php-format
 msgid "payment type %s"
-msgstr "spôsob platby %s"
+msgstr "spôsob úhrady %s"
 
 #. translators: %s: order status name.
 #: includes/class-wc-sf-setup-wizard.php
@@ -3093,6 +3154,7 @@ msgstr "Údaje firmy v pokladni, IČ DPH, OSS, eFaktúra a faktúra v e-mailoch.
 
 #. translators: %s: ID saved in the settings
 #: includes/class-wc-sf-company-lists.php
+#: includes/class-wc-sf-setup-wizard.php
 #, php-format
 msgid "ID %s: not found in your SuperFaktúra company"
 msgstr "ID %s: vo vašej firme v SuperFaktúre sa nenašlo"

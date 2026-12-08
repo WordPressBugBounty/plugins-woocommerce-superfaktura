@@ -1959,7 +1959,25 @@ msgid "Bank account on invoices"
 msgstr ""
 
 #: includes/class-wc-sf-setup-wizard.php
-msgid "Customers send payments for proforma invoices to this account. For automatic pairing, the account must be connected in SuperFaktúra."
+msgid "The shop states this account on the documents it creates."
+msgstr ""
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "The shop returned an unexpected response. Try again."
+msgstr ""
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "Default company of the account (current setting)"
+msgstr ""
+
+#. translators: %1$s: order status name, %2$s: order status name.
+#: includes/class-wc-sf-setup-wizard.php
+#, php-format
+msgid "An order in which every product is virtual and downloadable skips the status %1$s. The plugin creates its invoice in the status %2$s."
+msgstr ""
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "An order without a document shows links that create an invoice or a proforma invoice."
 msgstr ""
 
 #: includes/class-wc-sf-setup-wizard.php
@@ -2011,7 +2029,59 @@ msgid "Automatic pairing of bank transfers"
 msgstr ""
 
 #: includes/class-wc-sf-setup-wizard.php
-msgid "When SuperFaktúra pairs a payment with the proforma invoice, it notifies the shop and the order is marked as paid. For this, enter these two values in SuperFaktúra once."
+msgid "When SuperFaktúra pairs a payment with a proforma invoice or an invoice, it notifies the shop and the order is marked as paid."
+msgstr ""
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "So that SuperFaktúra can report the paired payment to the shop, enter these two values in SuperFaktúra once."
+msgstr ""
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "Does another e-shop also issue documents in this company?"
+msgstr ""
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "With every document, the plugin sends the address where SuperFaktúra reports the paired payment. You enter nothing in SuperFaktúra."
+msgstr ""
+
+#. translators: %s: field name in SuperFaktúra.
+#: includes/class-wc-sf-setup-wizard.php
+#, php-format
+msgid "If the field %s in the company settings in SuperFaktúra is filled in, do not change it. SuperFaktúra uses it only for documents that have no address of their own."
+msgstr ""
+
+#. translators: %s: link to the guide on the plugin's website.
+#: includes/class-wc-sf-setup-wizard.php
+#, php-format
+msgid "What else to set up when two e-shops issue documents in one company is in the guide %s."
+msgstr ""
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "Two e-shops in one company"
+msgstr ""
+
+#. translators: %s: name of the automatic pairing type.
+#: includes/class-wc-sf-setup-wizard.php
+#, php-format
+msgid "The automatic pairing type stayed \"%s\"."
+msgstr ""
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "The wizard sets it only in a shop that is not set up yet."
+msgstr ""
+
+#. translators: %s: field name in SuperFaktúra.
+#: includes/class-wc-sf-setup-wizard.php
+#, php-format
+msgid "With the type \"Default\", SuperFaktúra reports payments to the one address entered in the company settings in SuperFaktúra, in the field %s. If this address belongs to another e-shop, the orders of this shop are not marked as paid after payment."
+msgstr ""
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "With the type \"Multiple eshops per single company\", SuperFaktúra reports payments to the address of this shop, which the plugin sends with every document."
+msgstr ""
+
+#: includes/class-wc-sf-setup-wizard.php
+msgid "You can change the automatic pairing type in the plugin settings under Integration."
 msgstr ""
 
 #: includes/class-wc-sf-setup-wizard.php
@@ -2254,12 +2324,6 @@ msgstr ""
 
 #: includes/class-wc-sf-setup-wizard.php
 msgid "Copy the Secret Key"
-msgstr ""
-
-#. translators: %s: ID of an item in SuperFaktúra.
-#: includes/class-wc-sf-setup-wizard.php
-#, php-format
-msgid "Current setting (ID %s)"
 msgstr ""
 
 #: includes/class-wc-sf-setup-wizard.php
@@ -2969,6 +3033,7 @@ msgstr ""
 
 #. translators: %s: ID saved in the settings
 #: includes/class-wc-sf-company-lists.php
+#: includes/class-wc-sf-setup-wizard.php
 #, php-format
 msgid "ID %s: not found in your SuperFaktúra company"
 msgstr ""

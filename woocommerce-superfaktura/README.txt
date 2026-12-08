@@ -4,7 +4,7 @@ Tags: superfaktura, invoice, faktura, proforma, woocommerce
 Requires at least: 4.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.65.1
+Stable tag: 1.66.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -107,6 +107,22 @@ Check the API e-mail, API key and Company ID in *Authorization* and use *Test AP
 You can read more about SuperFaktura API integration at [superfaktura.sk/api](https://www.superfaktura.sk/api/).
 
 == Changelog ==
+
+= 1.66.0 (2026-12-08) =
+* Nové: Sprievodca nastavením sa v kroku „Platby“ v časti „Automatické párovanie platieb prevodom“ opýta, či do tej istej firmy v SuperFaktúre vystavuje doklady aj iný e-shop. Ak odpoviete „Áno“, sprievodca nastaví „Spôsob automatického párovania“ na „Viac e-shopov v jednej firme“. Callback URL a Secret Key vtedy v SuperFaktúre nezadávate. Sprievodca sa to pýta len v obchode, v ktorom plugin ešte nie je nastavený.
+* Oprava: Sprievodca nastavením ukáže v kroku „Platby“ časť „Automatické párovanie platieb prevodom“ aj vtedy, keď pri spôsobe platby vzniká len faktúra a nevzniká ako uhradená. Vtedy uloží aj Secret Key. V kroku „Zhrnutie“ pripomenie, že párovanie treba nastaviť v SuperFaktúre.
+* Oprava: Ak obchod ešte nemá uložený Secret Key, sprievodca ukáže nový kľúč a po obnovení stránky ho nezmení. Do SuperFaktúry tak skopírujete ten istý kľúč, ktorý sprievodca uloží.
+* Oprava: Sprievodca ukáže a uloží Secret Key aj v obchode, v ktorom doteraz všetky faktúry vznikali ako uhradené podľa nastavenia „Označiť faktúru ako uhradenú v týchto stavoch objednávky“. Urobí to, keď v kroku „Platby“ pri spôsobe platby vyberiete zálohovú faktúru alebo faktúru, ktorá nevzniká ako uhradená.
+* Oprava: Ak sprievodca nenačíta zo SuperFaktúry logá, bankové účty alebo spôsoby úhrady a dodania, zobrazí chybu a tlačidlo „Skúsiť znova“. Uložené logo a bankový účet pritom nezmení.
+* Oprava: Ak SuperFaktúra pri overení pripojenia odmietne Company ID, sprievodca zobrazí pod hlásením jej odpoveď s označením „Technická odpoveď“. Zistíte z nej napríklad, že firma neexistuje alebo k nej účet nemá prístup.
+* Oprava: Ak v sprievodcovi zmeníte e-mail, krajinu účtu alebo nastavenie Sandbox, sprievodca overí pripojenie bez Company ID predchádzajúceho účtu.
+* Oprava: Krok „Zhrnutie“ obsahuje skupinu „Doklady“ aj vtedy, keď v poli „Firma“ vyberiete inú firmu a pred načítaním jej údajov znova vyberiete pôvodnú. Ak sprievodca údaje inej firmy nenačíta, ponechá voľby pôvodnej firmy.
+* Oprava: Pre dobierku s platbou kartou odporučí sprievodca to isté ako pre dobierku, teda faktúru pri stave „Vybavená“.
+* Oprava: V sieti webov (multisite) ponúkne plugin sprievodcu aj na webe, ktorý vznikol po aktivácii pluginu pre celú sieť. Kým na webe nie je aktívny WooCommerce, plugin sprievodcu neponúkne.
+* Zmena: Ak je obchod nastavený bez Company ID a účet má viac firiem, sprievodca ponúkne v poli „Firma“ voľbu „Predvolená firma účtu (terajšie nastavenie)“. Ak ju ponecháte, obchod vytvára doklady v tej istej firme ako doteraz.
+* Zmena: Krok „Zhrnutie“ vysvetlí riadky „Faktúra pre objednávky bez spracovania“ a „Ručné vytváranie dokladov v objednávkach“. Zobrazí aj riadky „Secret Key“ a „Spôsob automatického párovania“, ak sprievodca tieto nastavenia ukladá.
+* Zmena: Kým sprievodca ukladá nastavenia, neprejdete na iný krok. Ak je stránka otvorená príliš dlho, sprievodca neponúkne tlačidlo „Skúsiť znova“. Vtedy pomôže len obnovenie stránky.
+* Zmena: Pole „Spôsob platby v SuperFaktúre“ v kroku „Platby“ má nový názov „Spôsob úhrady v SuperFaktúre“. Text pod poľom „Bankový účet na faktúrach“ hovorí, že obchod uvedie tento účet na dokladoch, ktoré vytvorí.
 
 = 1.65.1 (2026-12-07) =
 * Zmena: Odkaz „Odoslať aj tak“ v boxe Faktúry v objednávke sa volá „Odoslať napriek rozdielu“. Odošle cez Peppol doklad, ktorý zadržala kontrola súčtu.

@@ -29,7 +29,7 @@ class WC_SuperFaktura {
 	 *
 	 * @var string
 	 */
-	public $version = '1.65.1';
+	public $version = '1.66.0';
 
 	/**
 	 * Database version.
@@ -196,6 +196,8 @@ class WC_SuperFaktura {
 	public function __construct() {
 		add_action( 'init', array( $this, 'init' ) );
 		add_action( 'plugins_loaded', array( $this, 'plugins_loaded' ) );
+		// After WordPress has created the tables of the new site (priority 10).
+		add_action( 'wp_initialize_site', array( 'WC_SF_Setup_Wizard', 'flag_new_site' ), 900 );
 
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_scripts' ) );
 
